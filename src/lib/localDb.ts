@@ -1,0 +1,63 @@
+const DB_NAME = 'pufam-rx-v1';
+const DB_VERSION = 1;
+
+export const STORE_PADDOCKS = 'paddocks';
+export const STORE_MAPS = 'maps';
+export const STORE_OVERLAYS = 'overlays';
+
+function openDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const req = indexedDB.open(DB_NAME, DB_VERSION);
+    req.onupgradeneeded = () => {
+      const db = req.result;
+      if (!db.objectStoreNames.contains(STORE_PADDOCKS)) db.createObjectStore(STORE_PADDOCKS, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(STORE_MAPS)) db.createObjectStore(STORE_MAPS, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(STORE_OVERLAYS)) db.createObjectStore(STORE_OVERLAYS);
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Could not open the local project store.'));
+  });
+}
+
+function txDone(tx: IDBTransaction): Promise<void> {
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error ?? new Error('Local store write failed.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Local store write aborted.'));
+  });
+}
+
+export async function idbGetAll<T>(store: string): Promise<T[]> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).getAll();
+    req.onsuccess = () => resolve((req.result as T[]) ?? []);
+    req.onerror = () => reject(req.error ?? new Error('Local store read failed.'));
+  });
+}
+
+export async function idbGet<T>(store: string, key: string): Promise<T | undefined> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(store, 'readonly');
+    const req = tx.objectStore(store).get(key);
+    req.onsuccess = () => resolve(req.result as T | undefined);
+    req.onerror = () => reject(req.error ?? new Error('Local store read failed.'));
+  });
+}
+
+export async function idbPut(store: string, value: unknown, key?: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(store, 'readwrite');
+  if (key === undefined) tx.objectStore(store).put(value);
+  else tx.objectStore(store).put(value, key);
+  await txDone(tx);
+}
+
+export async function idbDelete(store: string, key: string): Promise<void> {
+  const db = await openDb();
+  const tx = db.transaction(store, 'readwrite');
+  tx.objectStore(store).delete(key);
+  await txDone(tx);
+}

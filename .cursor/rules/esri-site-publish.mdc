@@ -1,0 +1,14 @@
+---
+description: Esri satellite key and publishing the prescription app to the PUFworks site
+alwaysApply: true
+---
+
+# Esri key and site publish
+
+The live satellite map needs `VITE_ARCGIS_API_KEY` in `.env`. Never print that key. Never commit `.env`.
+
+If the key is missing, stop. The user must create it at https://location.arcgis.com. Follow README **Satellite imagery key**. Do not use the keyless ArcGIS Online tile URL.
+
+When the key is present, check it with `npm run site:check-key`, then publish the static site copy with `npm run site:publish`. That copies the build to `../PUFworks-site/public/prescription/`. Do not push or deploy unless asked.
+
+Restart the local app after the key is first added to `.env`.

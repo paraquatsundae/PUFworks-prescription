@@ -1,0 +1,120 @@
+appId: farm.pufworks.prescription
+copyright: PUFworks
+productName: PUF Prescription
+
+directories:
+  output: release
+  buildResources: public
+
+# Maximum zip/7z effort. AppImage maps this to xz on the default FUSE2 toolset.
+compression: maximum
+asar: true
+# Chromium UI strings: keep English only. The app UI is English.
+electronLanguages:
+  - en
+  - en-US
+  - en-GB
+removePackageScripts: true
+
+files:
+  - electron/build/**
+  - package.json
+  - '!node_modules/**'
+  - node_modules/express/**
+  - node_modules/accepts/**
+  - node_modules/array-flatten/**
+  - node_modules/body-parser/**
+  - node_modules/bytes/**
+  - node_modules/content-disposition/**
+  - node_modules/content-type/**
+  - node_modules/cookie/**
+  - node_modules/cookie-signature/**
+  - node_modules/debug/**
+  - node_modules/depd/**
+  - node_modules/destroy/**
+  - node_modules/ee-first/**
+  - node_modules/encodeurl/**
+  - node_modules/escape-html/**
+  - node_modules/etag/**
+  - node_modules/finalhandler/**
+  - node_modules/forwarded/**
+  - node_modules/fresh/**
+  - node_modules/http-errors/**
+  - node_modules/inherits/**
+  - node_modules/ipaddr.js/**
+  - node_modules/media-typer/**
+  - node_modules/merge-descriptors/**
+  - node_modules/methods/**
+  - node_modules/mime/**
+  - node_modules/mime-db/**
+  - node_modules/mime-types/**
+  - node_modules/ms/**
+  - node_modules/negotiator/**
+  - node_modules/on-finished/**
+  - node_modules/parseurl/**
+  - node_modules/path-to-regexp/**
+  - node_modules/proxy-addr/**
+  - node_modules/qs/**
+  - node_modules/range-parser/**
+  - node_modules/safe-buffer/**
+  - node_modules/safer-buffer/**
+  - node_modules/send/**
+  - node_modules/serve-static/**
+  - node_modules/setprototypeof/**
+  - node_modules/statuses/**
+  - node_modules/toidentifier/**
+  - node_modules/type-is/**
+  - node_modules/unpipe/**
+  - node_modules/utils-merge/**
+  - node_modules/vary/**
+  - '!**/*.map'
+  - '!**/*.{md,markdown}'
+  - '!**/test/**'
+  - '!**/tests/**'
+  - '!**/__tests__/**'
+  - '!**/*.test.*'
+  - '!**/*.pyc'
+
+extraResources:
+  - from: dist
+    to: dist
+    filter:
+      - '**/*'
+      - '!**/*.map'
+      - '!**/*.{md,markdown}'
+  - from: scripts/weed_rx
+    to: weed_rx
+    filter:
+      - '**/*'
+      - '!**/test_*.py'
+      - '!**/__pycache__/**'
+      - '!**/*.pyc'
+      - '!**/*.{md,markdown}'
+
+icon: icon.png
+
+linux:
+  target:
+    - AppImage
+  category: Science
+  artifactName: PUF-Prescription-${version}.AppImage
+
+appImage:
+  compression: xz
+
+mac:
+  target:
+    - target: zip
+      arch:
+        - x64
+        - arm64
+  category: public.app-category.productivity
+  artifactName: PUF-Prescription-${version}-mac-${arch}.${ext}
+  identity: null
+
+win:
+  target:
+    - target: zip
+      arch:
+        - x64
+  artifactName: PUF-Prescription-${version}-win-${arch}.${ext}
