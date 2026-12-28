@@ -1,7 +1,8 @@
 /**
  * John Deere Operations Center prescription shapefiles — developer.deere.com dev-docs/files (Rx folder).
  */
-import { reconcilePrescriptionZones, zoneAreaHa } from './prescriptionMapGeometry';
+import { reconcilePrescriptionZones, zoneAreaM2 } from './prescriptionMapGeometry';
+import { zonesForSpray } from './prescriptionSprayZones';
 import type { PrescriptionMapDoc, PrescriptionZone } from './prescriptionMapTypes';
 
 /** DBF column name (≤10 chars) encoding rate units for Deere rate-column selection. */
@@ -29,11 +30,14 @@ export function preparePrescriptionZonesForExport(
   paddockGeo: unknown | undefined
 ): PrescriptionZone[] {
   let zones = map.zones;
-  if (map.kind === 'prescription' && paddockGeo && !map.spot) {
-    zones = reconcilePrescriptionZones(zones, paddockGeo);
+  if (map.kind === 'prescription' && paddockGeo) {
+    zones = zonesForSpray(map, paddockGeo);
+    if (!map.spot) {
+      zones = reconcilePrescriptionZones(zones, paddockGeo);
+    }
   }
-  const minHa = map.spot ? 1e-8 : 0.0001;
-  return zones.filter((z) => zoneAreaHa(z.geojson) > minHa);
+  const minM2 = map.spot ? 0.01 : 1;
+  return zones.filter((z) => zoneAreaM2(z.geojson) > minM2);
 }
 
 function closeRing(ring: GeoJSON.Position[]): GeoJSON.Position[] {

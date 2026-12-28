@@ -1,8 +1,12 @@
-import shp from 'shpjs';
 import type { PrescriptionZone } from './prescriptionMapTypes';
 import { newZoneId } from './prescriptionMapTypes';
 import { DEFAULT_PRODUCT_UNIT, DEFAULT_RATE_UNIT, productUnitFromRateUnit } from './prescriptionUnits';
 import { zoneColorForIndex } from './prescriptionZoneColors';
+import {
+  featureCollectionsFromShapefileFiles,
+  isShapefileUpload,
+  polygonFeaturesFromCollections,
+} from '../../../src/lib/shapefileImport';
 
 function geometryFromFeature(
   feature: GeoJSON.Feature
@@ -13,9 +17,19 @@ function geometryFromFeature(
   return null;
 }
 
+function propLookup(props: Record<string, unknown>, keys: string[]): unknown {
+  const lower = new Map(Object.keys(props).map((key) => [key.toLowerCase(), props[key]]));
+  for (const key of keys) {
+    if (key in props) return props[key];
+    const found = lower.get(key.toLowerCase());
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
 function readNumber(props: Record<string, unknown>, keys: string[]): number | null {
   for (const key of keys) {
-    const v = props[key];
+    const v = propLookup(props, [key]);
     if (typeof v === 'number' && Number.isFinite(v)) return v;
     if (typeof v === 'string' && v.trim() !== '') {
       const n = Number(v);
@@ -27,7 +41,7 @@ function readNumber(props: Record<string, unknown>, keys: string[]): number | nu
 
 function readString(props: Record<string, unknown>, keys: string[], fallback: string): string {
   for (const key of keys) {
-    const v = props[key];
+    const v = propLookup(props, [key]);
     if (typeof v === 'string' && v.trim()) return v.trim();
   }
   return fallback;
@@ -46,10 +60,15 @@ export function zonesFromFeatureCollection(
     const props = (feature.properties ?? {}) as Record<string, unknown>;
     zones.push({
       id: newZoneId(),
-      label: readString(props, ['LABEL', 'label', 'NAME', 'name'], `${prefix} ${i}`),
+      label: readString(
+        props,
+        ['LABEL', 'label', 'NAME', 'name', 'obj_uid', 'OBJ_UID'],
+        `${prefix} ${i}`
+      ),
       groupId: readString(props, ['GROUP_ID', 'groupId', 'GROUP'], '') || null,
       rate: readNumber(props, [
         'L_p_ha',
+        'l_p_ha',
         'kg_p_ha',
         'tonnes_p_h',
         'RxRate',
@@ -59,7 +78,7 @@ export function zonesFromFeatureCollection(
         'APPLRATE',
         'VR',
       ]),
-      value: readNumber(props, ['VALUE', 'value', 'YIELD', 'BIOMASS']),
+      value: readNumber(props, ['VALUE', 'value', 'YIELD', 'BIOMASS', 'idx_mean', 'area_m2']),
       isPaddockBase: false,
       color: zoneColorForIndex(i - 1),
       geojson: geom,
@@ -94,16 +113,15 @@ export async function parseGeoJsonText(text: string): Promise<{
   };
 }
 
-export async function parseShapefileBuffer(buffer: ArrayBuffer): Promise<{
+export async function parseShapefileFiles(files: File[]): Promise<{
   zones: PrescriptionZone[];
   productLabel: string;
   rateUnit: string;
   productUnit: import('./prescriptionUnits').ProductAmountUnit;
 }> {
-  const parsed = await shp(buffer);
-  const collection = Array.isArray(parsed)
-    ? ({ type: 'FeatureCollection', features: parsed } as GeoJSON.FeatureCollection)
-    : (parsed as GeoJSON.FeatureCollection);
+  const collections = await featureCollectionsFromShapefileFiles(files);
+  const features = polygonFeaturesFromCollections(collections);
+  const collection: GeoJSON.FeatureCollection = { type: 'FeatureCollection', features };
   const product =
     collection.features[0]?.properties &&
     readString(collection.features[0].properties as Record<string, unknown>, ['PRODUCT', 'product'], '');
@@ -125,20 +143,22 @@ export async function parseShapefileBuffer(buffer: ArrayBuffer): Promise<{
   };
 }
 
-export async function readImportFile(file: File): Promise<{
+export async function readImportFile(files: File | File[]): Promise<{
   zones: PrescriptionZone[];
   productLabel: string;
   rateUnit: string;
   productUnit: import('./prescriptionUnits').ProductAmountUnit;
 }> {
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith('.geojson') || lower.endsWith('.json')) {
-    const text = await file.text();
-    return parseGeoJsonText(text);
+  const list = Array.isArray(files) ? files : [files];
+  if (list.length === 1) {
+    const lower = list[0].name.toLowerCase();
+    if (lower.endsWith('.geojson') || lower.endsWith('.json')) {
+      const text = await list[0].text();
+      return parseGeoJsonText(text);
+    }
   }
-  if (lower.endsWith('.zip') || lower.endsWith('.shp')) {
-    const buffer = await file.arrayBuffer();
-    return parseShapefileBuffer(buffer);
+  if (isShapefileUpload(list)) {
+    return parseShapefileFiles(list);
   }
   throw new Error('Use .geojson, .json, .shp, or a .zip containing shapefiles.');
 }

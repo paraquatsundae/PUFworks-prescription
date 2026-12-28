@@ -1,3 +1,5 @@
+import { AreaZoneControls } from './AreaZoneControls';
+import { SpraySetupControls } from './SpraySetupControls';
 import type { PrescriptionMapDoc, PrescriptionZone } from './prescriptionMapTypes';
 import {
   DEFAULT_PRODUCT_UNIT,
@@ -18,6 +20,7 @@ type Props = {
   onSelectAll: () => void;
   onUpdateZone: (id: string, patch: Partial<PrescriptionZone>) => void;
   onMergeSelected: () => void;
+  onApplyAreaBreaks: (breaks: number[]) => void;
   onRemoveSelected: () => void;
   saveDisabled: boolean;
   onSave: () => void;
@@ -37,6 +40,7 @@ export function PrescriptionZoneList({
   onSelectAll,
   onUpdateZone,
   onMergeSelected,
+  onApplyAreaBreaks,
   onRemoveSelected,
   saveDisabled,
   onSave,
@@ -48,6 +52,7 @@ export function PrescriptionZoneList({
   const selectableIds = draft.zones.filter((zone) => !zone.isPaddockBase).map((zone) => zone.id);
   const allSelectableSelected =
     selectableIds.length > 0 && selectableIds.every((id) => selectedZoneIds.has(id));
+  const denseOutlines = draft.zones.length > 80;
   const mergeCount = draft.zones.filter(
     (zone) => selectedZoneIds.has(zone.id) && !zone.isPaddockBase
   ).length;
@@ -128,6 +133,24 @@ export function PrescriptionZoneList({
         Rates are per hectare; totals use the product unit (L, kg, or t). kg↔t converts
         automatically; L stays separate from mass.
       </p>
+      <SpraySetupControls
+        draft={draft}
+        disabled={!canEdit}
+        onChange={onUpdateDraftFields}
+      />
+      {canEdit && selectableIds.length >= 2 && (
+        <AreaZoneControls
+          zones={draft.zones}
+          selectedIds={selectedZoneIds}
+          disabled={false}
+          onApply={onApplyAreaBreaks}
+        />
+      )}
+      {denseOutlines ? (
+        <p className="text-sm text-slate-700 bg-slate-50 border rounded-lg px-3 py-2">
+          {draft.zones.length} outlines loaded on the map.
+        </p>
+      ) : (
       <ul className="max-h-72 overflow-y-auto divide-y text-sm">
         {draft.zones.map((z) => (
           <li key={z.id} className="py-2 flex gap-2 items-center">
@@ -178,6 +201,7 @@ export function PrescriptionZoneList({
           </li>
         ))}
       </ul>
+      )}
       {canEdit && (
         <div className="flex flex-wrap gap-2 pt-2">
           <button

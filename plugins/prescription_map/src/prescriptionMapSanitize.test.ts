@@ -61,6 +61,29 @@ describe('prescriptionMapSanitize', () => {
     expect(decoded?.zones[0].geojson.coordinates).toHaveLength(1);
   });
 
+  it('round-trips minimum zone size and paddock base rate', () => {
+    const saved = {
+      id: 'pm_spray',
+      name: 'spray',
+      folder: 'Rx_maps',
+      paddockId: 'block_1',
+      kind: 'prescription' as const,
+      productLabel: 'Knock',
+      rateUnit: 'L/ha',
+      productUnit: 'L' as const,
+      spot: true,
+      minZoneAreaM2: 4,
+      blanketRate: 12,
+      zones: [sampleZone],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    };
+    const decoded = decodePrescriptionMapFromFirestore(encodePrescriptionMapForFirestore(saved));
+    expect(decoded?.minZoneAreaM2).toBe(4);
+    expect(decoded?.blanketRate).toBe(12);
+    expect(decoded?.spot).toBe(true);
+  });
+
   it('round-trips a saved trace overlay on a reference map', () => {
     const wire = encodePrescriptionMapForFirestore({
       id: 'pm_ref',

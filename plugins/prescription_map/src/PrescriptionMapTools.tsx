@@ -27,7 +27,7 @@ type Props = {
   compareHigh: string;
   compareLow: string;
   draw: DrawControls;
-  onImport: (file: File) => void;
+  onImport: (files: File[]) => void;
   onCopy: (sourceId: string) => void;
   onToggleCompare: () => void;
   onCompareA: (id: string) => void;
@@ -84,16 +84,17 @@ export function PrescriptionMapTools({
           className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border text-sm ${paddockReady ? 'cursor-pointer' : 'opacity-40'}`}
         >
           <Upload className="w-4 h-4" />
-          Import
+          {importing ? 'Importing…' : 'Import'}
           <input
             type="file"
             className="sr-only"
-            accept=".geojson,.json,.zip,.shp"
+            accept=".geojson,.json,.zip,.shp,.dbf,.shx,.prj,.cpg"
+            multiple
             disabled={importing || !paddockReady}
             onChange={(e) => {
-              const file = e.target.files?.[0];
+              const files = [...(e.target.files ?? [])];
               e.target.value = '';
-              if (file) onImport(file);
+              if (files.length > 0) onImport(files);
             }}
           />
         </label>

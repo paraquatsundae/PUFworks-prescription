@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Layers, Map as MapIcon } from 'lucide-react';
 import { blocksToLeafletBounds } from '../../../src/lib/farmBounds';
 import { useMapStore } from '../../../src/lib/mapStore';
@@ -9,6 +9,10 @@ import { PrescriptionMapTools } from './PrescriptionMapTools';
 import { computePaddockTotals } from './prescriptionMapTotals';
 import { PrescriptionTotalsTable } from './PrescriptionTotalsTable';
 import { PrescriptionZoneList } from './PrescriptionZoneList';
+import { zoneAreaM2 } from './prescriptionMapGeometry';
+import { asFeature } from '../../../src/lib/paddockExclusions';
+import { resolvedBlanketRate, zonesForSpray } from './prescriptionSprayZones';
+import { zoneProductTotal } from './prescriptionUnits';
 import { productUnitFromRateUnit } from './prescriptionUnits';
 import { RxMapsLibrary } from './RxMapsLibrary';
 import { SaveRxMapDialog } from './SaveRxMapDialog';
@@ -148,17 +152,94 @@ export function PrescriptionMaps() {
     [commands, paddockBlock, trace.images]
   );
 
-  const totals = useMemo(
-    () =>
-      draft
-        ? computePaddockTotals(
-            draft.zones,
-            draft.rateUnit,
-            draft.productUnit ?? productUnitFromRateUnit(draft.rateUnit)
+  const denseOutlines = (draft?.zones.length ?? 0) > 80;
+  const [sprayZones, setSprayZones] = useState(draft?.zones ?? []);
+  const sprayCache = useRef<{
+    zoneIds: string;
+    geoms: unknown[];
+    minZoneAreaM2: number | null | undefined;
+    blanketRate: number | null | undefined;
+    paddockGeo: unknown;
+  } | null>(null);
+  useEffect(() => {
+    if (!draft) {
+      sprayCache.current = null;
+      setSprayZones([]);
+      return;
+    }
+    if (draft.kind !== 'prescription' || !paddockBlock) {
+      setSprayZones(draft.zones);
+      return;
+    }
+    const geoms = draft.zones.map((zone) => zone.geojson);
+    const zoneIds = draft.zones.map((zone) => zone.id).join('|');
+    const cache = sprayCache.current;
+    const geometrySame =
+      cache != null &&
+      cache.zoneIds === zoneIds &&
+      cache.minZoneAreaM2 === draft.minZoneAreaM2 &&
+      cache.blanketRate === draft.blanketRate &&
+      cache.paddockGeo === paddockBlock.geojson &&
+      cache.geoms.length === geoms.length &&
+      cache.geoms.every((geom, index) => geom === geoms[index]);
+    if (geometrySame) {
+      setSprayZones((prev) =>
+        prev.map((zone) => {
+          if (zone.isPaddockBase) {
+            const rate = resolvedBlanketRate(draft);
+            return { ...zone, rate: typeof rate === 'number' ? rate : zone.rate };
+          }
+          const source = draft.zones.find((item) => item.id === zone.id);
+          return source ? { ...zone, rate: source.rate, color: source.color ?? zone.color } : zone;
+        })
+      );
+      return;
+    }
+    sprayCache.current = {
+      zoneIds,
+      geoms,
+      minZoneAreaM2: draft.minZoneAreaM2,
+      blanketRate: draft.blanketRate,
+      paddockGeo: paddockBlock.geojson,
+    };
+    setSprayZones(draft.zones);
+    const handle = window.setTimeout(() => {
+      setSprayZones(zonesForSpray(draft, paddockBlock.geojson, { cutBlanket: false }));
+    }, 0);
+    return () => window.clearTimeout(handle);
+  }, [draft, paddockBlock]);
+  const totals = useMemo(() => {
+    if (!draft || denseOutlines) return null;
+    const productUnit = draft.productUnit ?? productUnitFromRateUnit(draft.rateUnit);
+    const computed = computePaddockTotals(sprayZones, draft.rateUnit, productUnit);
+    const base = sprayZones.find((zone) => zone.isPaddockBase);
+    const paddockGeom = asFeature(paddockBlock?.geojson)?.geometry ?? null;
+    if (!base || !paddockGeom) return computed;
+    const spotHa = sprayZones
+      .filter((zone) => !zone.isPaddockBase)
+      .reduce((sum, zone) => sum + zoneAreaM2(zone.geojson) / 10000, 0);
+    const baseHa = Math.max(0, zoneAreaM2(paddockGeom) / 10000 - spotHa);
+    const rows = computed.rows.map((row) => {
+      if (row.zoneId !== base.id) return row;
+      const areaHa = Number(baseHa.toFixed(3));
+      const productAmount =
+        row.rate != null ? zoneProductTotal(row.rate, areaHa, draft.rateUnit, productUnit) : null;
+      return { ...row, areaHa, productAmount };
+    });
+    const totalAreaHa = Number(rows.reduce((sum, row) => sum + row.areaHa, 0).toFixed(3));
+    const rated = rows.filter((row) => row.rate != null && row.productAmount != null);
+    const totalProduct =
+      rated.length > 0
+        ? Number(rated.reduce((sum, row) => sum + (row.productAmount ?? 0), 0).toFixed(2))
+        : null;
+    const averageRate =
+      rated.length > 0 && totalAreaHa > 0
+        ? Number(
+            (rated.reduce((sum, row) => sum + (row.rate ?? 0) * row.areaHa, 0) / totalAreaHa).toFixed(2)
           )
-        : null,
-    [draft]
-  );
+        : null;
+    return { ...computed, rows, totalAreaHa, totalProduct, averageRate };
+  }, [draft, denseOutlines, sprayZones, paddockBlock]);
 
   return (
     <div className="p-3 sm:p-4 w-full min-w-0 space-y-3 pb-24 lg:pb-4">
@@ -231,7 +312,7 @@ export function PrescriptionMaps() {
               farmId={farmId}
               blocks={blocks}
               paddockId={paddockId}
-              zones={draft.zones}
+              zones={sprayZones}
               selectedZoneIds={selectedZoneIds}
               canDraw={canEdit && Boolean(paddockBlock)}
               onMap={draw.setMapInstance}
@@ -268,7 +349,7 @@ export function PrescriptionMaps() {
               compareHigh={commands.compareHigh}
               compareLow={commands.compareLow}
               draw={draw}
-              onImport={(file) => void commands.handleImport(file)}
+              onImport={(files) => void commands.handleImport(files)}
               onCopy={commands.copyFromExisting}
               onToggleCompare={() => commands.setCompareOpen((v) => !v)}
               onCompareA={commands.setCompareAId}
@@ -348,7 +429,7 @@ export function PrescriptionMaps() {
             </details>
           )}
 
-          {draft && totals && draft.kind === 'prescription' && (
+          {draft && totals && draft.kind === 'prescription' && !denseOutlines && (
             <PrescriptionTotalsTable
               totals={totals}
               rateUnit={draft.rateUnit}
@@ -369,6 +450,7 @@ export function PrescriptionMaps() {
               onSelectAll={selectAllZones}
               onUpdateZone={commands.updateZone}
               onMergeSelected={commands.mergeSelectedZones}
+              onApplyAreaBreaks={commands.applyAreaBreaks}
               onRemoveSelected={commands.removeSelectedZones}
               saveDisabled={!commands.canSaveRx}
               onSave={commands.openSaveDialog}

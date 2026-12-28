@@ -103,14 +103,15 @@ export function PaddocksPage() {
           Import boundaries
           <input
             type="file"
-            accept=".kml,.xml,.zip,.shp,.geojson,.json"
+            accept=".kml,.xml,.zip,.shp,.dbf,.shx,.prj,.cpg,.geojson,.json,.gjson"
+            multiple
             className="sr-only"
             onChange={(e) => {
-              const file = e.target.files?.[0];
+              const files = [...(e.target.files ?? [])];
               e.target.value = '';
-              if (!file) return;
+              if (files.length === 0) return;
               setError(null);
-              void paddocksFromFile(file)
+              void paddocksFromFile(files)
                 .then(async (next) => {
                   if (next.length === 0) throw new Error('No paddock polygons in that file.');
                   for (const block of next) await saveBlock(block);

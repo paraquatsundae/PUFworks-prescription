@@ -86,6 +86,10 @@ export function encodePrescriptionMapForFirestore(map: PrescriptionMapDoc): Reco
     updatedAt: map.updatedAt,
   };
   if (map.spot === true) wire.spot = true;
+  if (typeof map.minZoneAreaM2 === 'number' && map.minZoneAreaM2 > 0) {
+    wire.minZoneAreaM2 = map.minZoneAreaM2;
+  }
+  if (map.blanketRate !== undefined) wire.blanketRate = map.blanketRate;
   if (spill) wire.zonePayload = payload;
   const overlay = parseTraceOverlay(map.traceOverlay);
   if (overlay) wire.traceOverlay = overlay;
@@ -121,6 +125,14 @@ export function decodePrescriptionMapFromFirestore(
         ? data.productUnit
         : DEFAULT_PRODUCT_UNIT,
     spot: data.spot === true,
+    minZoneAreaM2:
+      typeof data.minZoneAreaM2 === 'number' && data.minZoneAreaM2 > 0 ? data.minZoneAreaM2 : null,
+    blanketRate:
+      data.blanketRate === undefined
+        ? undefined
+        : typeof data.blanketRate === 'number' && Number.isFinite(data.blanketRate)
+          ? data.blanketRate
+          : null,
     traceOverlay: parseTraceOverlay(data.traceOverlay),
     zones,
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
@@ -140,6 +152,14 @@ export function sanitizePrescriptionMapForFirestore(map: PrescriptionMapDoc): Pr
     rateUnit: map.rateUnit,
     productUnit: map.productUnit ?? DEFAULT_PRODUCT_UNIT,
     spot: map.spot === true,
+    minZoneAreaM2:
+      typeof map.minZoneAreaM2 === 'number' && map.minZoneAreaM2 > 0 ? map.minZoneAreaM2 : null,
+    blanketRate:
+      map.blanketRate === undefined
+        ? undefined
+        : typeof map.blanketRate === 'number' && Number.isFinite(map.blanketRate)
+          ? map.blanketRate
+          : null,
     traceOverlay: parseTraceOverlay(map.traceOverlay),
     zones: map.zones.map(sanitizeZone),
     createdAt: map.createdAt,

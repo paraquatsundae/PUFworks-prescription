@@ -3,7 +3,14 @@
  * so zone clipping, rates, and names stay in one place.
  */
 import { compareReferenceMaps } from './prescriptionMapCompare';
-import { addDrawnZoneToMap, reconcilePrescriptionZones, unionZoneGeometry } from './prescriptionMapGeometry';
+import {
+  addDrawnZoneToMap,
+  clipGeometryToPaddock,
+  combineZonePatches,
+  reconcilePrescriptionZones,
+  unionZoneGeometry,
+} from './prescriptionMapGeometry';
+import { isDetectionPolygonSet } from '../../../src/lib/detectionPolygons';
 import { defaultRxMapName, RX_MAPS_FOLDER, slugForRxMapName } from './prescriptionMapNaming';
 import type { PrescriptionMapDoc, PrescriptionZone } from './prescriptionMapTypes';
 import { newZoneId } from './prescriptionMapTypes';
@@ -58,14 +65,22 @@ export function zonesAfterMerge(
 ): PrescriptionZone[] {
   const chosen = draft.zones.filter((zone) => selectedIds.has(zone.id) && !zone.isPaddockBase);
   if (chosen.length < 2) return draft.zones;
-  const united = unionZoneGeometry(chosen.map((zone) => zone.geojson));
+  const geoms = chosen.map((zone) => zone.geojson);
+  const united =
+    chosen.length > 20 || draft.spot
+      ? combineZonePatches(geoms)
+      : unionZoneGeometry(geoms);
   if (!united) return draft.zones;
   const keep = chosen[0];
   const drop = new Set(chosen.slice(1).map((zone) => zone.id));
   const remaining = draft.zones
     .filter((zone) => !drop.has(zone.id))
-    .map((zone) => (zone.id === keep.id ? { ...zone, geojson: united } : zone));
-  if (draft.kind === 'prescription' && !draft.spot) {
+    .map((zone) =>
+      zone.id === keep.id
+        ? { ...zone, geojson: united, label: chosen.length > 20 || draft.spot ? 'Zone 1' : zone.label }
+        : zone
+    );
+  if (draft.kind === 'prescription' && !draft.spot && remaining.filter((zone) => !zone.isPaddockBase).length <= 80) {
     return reconcilePrescriptionZones(remaining, paddockGeo);
   }
   return remaining;
@@ -77,7 +92,11 @@ export function zonesAfterRemove(
   paddockGeo: unknown
 ): PrescriptionZone[] {
   const remaining = draft.zones.filter((z) => !selectedIds.has(z.id) || z.isPaddockBase);
-  if (draft.kind === 'prescription') {
+  if (
+    draft.kind === 'prescription' &&
+    !draft.spot &&
+    remaining.filter((zone) => !zone.isPaddockBase).length <= 80
+  ) {
     return reconcilePrescriptionZones(remaining, paddockGeo);
   }
   return remaining;
@@ -93,7 +112,12 @@ export function draftAfterImport(
   },
   paddockGeo: unknown
 ): PrescriptionMapDoc {
-  let zones = [...draft.zones, ...parsed.zones];
+  const imported = parsed.zones.flatMap((zone) => {
+    if (draft.kind !== 'prescription') return [zone];
+    const clipped = clipGeometryToPaddock(zone.geojson, paddockGeo);
+    return clipped ? [{ ...zone, geojson: clipped }] : [];
+  });
+  let zones = [...draft.zones, ...imported];
   if (draft.kind === 'prescription') {
     zones = reconcilePrescriptionZones(zones, paddockGeo);
   }
@@ -111,7 +135,21 @@ export function draftAfterCopy(
   source: PrescriptionMapDoc,
   paddockGeo: unknown
 ): PrescriptionMapDoc {
-  let zones = source.zones.map((z) => ({ ...z, id: newZoneId() }));
+  const copied = source.zones
+    .filter((zone) => !zone.isPaddockBase)
+    .map((z) => ({ ...z, id: newZoneId() }));
+  const dense =
+    source.kind === 'reference' || isDetectionPolygonSet(copied.map((zone) => zone.geojson));
+  if (dense) {
+    return {
+      ...draft,
+      spot: true,
+      zones: copied,
+      productLabel: source.productLabel || draft.productLabel,
+      rateUnit: source.rateUnit || draft.rateUnit,
+    };
+  }
+  let zones = copied;
   if (draft.kind === 'prescription') {
     zones = reconcilePrescriptionZones(zones, paddockGeo);
   }

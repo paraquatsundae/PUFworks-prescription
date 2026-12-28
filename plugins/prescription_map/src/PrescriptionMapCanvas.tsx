@@ -245,10 +245,17 @@ export function PrescriptionMapCanvas(props: Props) {
   }, [farmId]);
 
   const paintMode = drawMode === 'paint';
+  const denseOutlines = zones.length + traceZones.length > 40;
 
   return (
     <div className="relative h-[min(78vh,920px)] min-h-[560px] w-full rounded-xl overflow-hidden border border-slate-200">
-      <MapContainer center={center} zoom={15} maxZoom={24} className="h-full w-full">
+      <MapContainer
+        center={center}
+        zoom={15}
+        maxZoom={24}
+        preferCanvas={denseOutlines}
+        className="h-full w-full"
+      >
         {packReady && (
           <OrchardMapBasemapLayers
             farmId={farmId || ''}

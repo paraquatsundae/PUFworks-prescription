@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { OrchardBlock } from '../../../src/lib/mapStoreTypes';
+import { zonesAfterAreaBreaks } from './areaZoneBreaks';
 import {
   canSavePrescription,
   draftAfterCompare,
@@ -17,7 +18,12 @@ import {
   savePrescriptionMap,
   deletePrescriptionMap,
 } from './prescriptionMapFirestore';
-import { addHueZonesToMap, reconcilePrescriptionZones } from './prescriptionMapGeometry';
+import { isDetectionPolygonSet } from '../../../src/lib/detectionPolygons';
+import {
+  addHueZonesToMap,
+  clipGeometryToPaddock,
+  reconcilePrescriptionZones,
+} from './prescriptionMapGeometry';
 import { deleteTraceOverlayFile } from './traceReferenceSave';
 import { readImportFile } from './prescriptionMapImport';
 import { buildPrescriptionShapefileZip, downloadBlob } from './prescriptionMapExport';
@@ -162,8 +168,11 @@ export function usePrescriptionMapCommands(
 
   const updateZone = (id: string, patch: Partial<PrescriptionZone>) => {
     if (!draft) return;
+    const target = draft.zones.find((zone) => zone.id === id);
     replaceDraft({
       ...draft,
+      blanketRate:
+        target?.isPaddockBase && 'rate' in patch ? (patch.rate ?? null) : draft.blanketRate,
       zones: draft.zones.map((z) => (z.id === id ? { ...z, ...patch } : z)),
     });
   };
@@ -186,6 +195,27 @@ export function usePrescriptionMapCommands(
     replaceDraft({
       ...draft,
       zones: zonesAfterMerge(draft, selectedZoneIds, paddockBlock.geojson),
+    });
+    setSelectedZoneIds(new Set());
+  };
+
+  const applyAreaBreaks = (breaks: number[]) => {
+    if (!draft || !canEdit) return;
+    const nextZones = zonesAfterAreaBreaks(
+      draft.zones,
+      breaks,
+      selectedZoneIds.size > 0 ? selectedZoneIds : undefined
+    );
+    const patchHeavy = nextZones.some((zone) => {
+      if (zone.geojson.type === 'Polygon') return false;
+      return zone.geojson.coordinates.length > 20;
+    });
+    replaceDraft({
+      ...draft,
+      zones:
+        draft.kind === 'prescription' && !draft.spot && !patchHeavy && paddockBlock
+          ? reconcilePrescriptionZones(nextZones, paddockBlock.geojson)
+          : nextZones,
     });
     setSelectedZoneIds(new Set());
   };
@@ -284,12 +314,54 @@ export function usePrescriptionMapCommands(
     }
   };
 
-  const handleImport = async (file: File) => {
-    if (!draft || !canEdit || !paddockBlock) return;
+  const handleImport = async (files: File[]) => {
+    if (!draft || !canEdit || !farmId) return;
+    if (!paddockBlock) {
+      window.alert('Select a paddock before importing.');
+      return;
+    }
     setImporting(true);
     try {
-      const parsed = await readImportFile(file);
-      replaceDraft(draftAfterImport(draft, parsed, paddockBlock.geojson));
+      const parsed = await readImportFile(files);
+      if (parsed.zones.length === 0) {
+        throw new Error('No zone polygons found in that file.');
+      }
+      if (isDetectionPolygonSet(parsed.zones.map((zone) => zone.geojson))) {
+        const kept = parsed.zones.flatMap((zone) => {
+          const clipped = clipGeometryToPaddock(zone.geojson, paddockBlock.geojson, 0);
+          return clipped ? [{ ...zone, geojson: clipped }] : [];
+        });
+        if (kept.length === 0) {
+          throw new Error(
+            'None of those shapefile outlines overlap the selected paddock. Choose the matching paddock, then import again.'
+          );
+        }
+        const sourceName = files[0]?.name.replace(/\.[^.]+$/, '') || 'Detection outlines';
+        const saved = await savePrescriptionMap(
+          farmId,
+          emptyPrescriptionMap({
+            name: sourceName,
+            kind: 'reference',
+            paddockId: paddockId ?? paddockBlock.id,
+            zones: kept,
+          })
+        );
+        hydrateDraft(saved);
+        return;
+      }
+      const next = draftAfterImport(draft, parsed, paddockBlock.geojson);
+      const importedKept = next.zones.some((zone) => !zone.isPaddockBase);
+      if (draft.kind === 'prescription' && !importedKept) {
+        throw new Error(
+          'None of those shapefile zones overlap the selected paddock. Choose the matching paddock, then import again.'
+        );
+      }
+      const saved = await savePrescriptionMap(farmId, {
+        ...next,
+        paddockId: paddockId ?? next.paddockId ?? null,
+        folder: next.kind === 'prescription' ? RX_MAPS_FOLDER : next.folder ?? null,
+      });
+      hydrateDraft(saved);
     } catch (err) {
       console.error(err);
       window.alert(err instanceof Error ? err.message : 'Import failed');
@@ -360,6 +432,7 @@ export function usePrescriptionMapCommands(
     updateDraftField,
     updateDraftFields,
     mergeSelectedZones,
+    applyAreaBreaks,
     removeSelectedZones,
     openSaveDialog,
     confirmSaveRxMap,

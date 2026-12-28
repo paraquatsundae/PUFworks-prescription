@@ -47,6 +47,13 @@ export type PrescriptionMapDoc = {
    * Spot map (weed RX): zones are the targets only. Do not invent a paddock-base zone.
    */
   spot?: boolean;
+  /** Grow each spray patch to at least this area in square metres. */
+  minZoneAreaM2?: number | null;
+  /**
+   * Rate for the rest of the paddock. Null or missing on a spot map means
+   * pure spot spray. A number is blanket + boost.
+   */
+  blanketRate?: number | null;
   /** Saved trace image and placement, used when this map is a reference layer. */
   traceOverlay?: TraceOverlayRecord | null;
   zones: PrescriptionZone[];

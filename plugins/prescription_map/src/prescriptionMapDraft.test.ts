@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   canSavePrescription,
+  draftAfterCopy,
+  draftAfterImport,
   draftFromServerMap,
   suggestedRxSaveName,
   zonesAfterMerge,
@@ -104,8 +106,95 @@ describe('prescriptionMapDraft', () => {
     expect(drawn[0].geojson.type === 'MultiPolygon' || drawn[0].geojson.type === 'Polygon').toBe(true);
   });
 
+  it('merges thousands of outline patches without a geometric union', () => {
+    const tiny: GeoJSON.Polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [115.071, -33.919],
+          [115.07101, -33.919],
+          [115.07101, -33.91899],
+          [115.071, -33.91899],
+          [115.071, -33.919],
+        ],
+      ],
+    };
+    const zones = Array.from({ length: 80 }, (_, i) => ({
+      ...zone(tiny, 0),
+      id: `p_${i}`,
+      label: `Zone ${i + 1}`,
+    }));
+    const draft = { ...map(zones), spot: true };
+    const started = Date.now();
+    const next = zonesAfterMerge(draft, new Set(zones.map((item) => item.id)), paddock);
+    expect(Date.now() - started).toBeLessThan(500);
+    expect(next).toHaveLength(1);
+    expect(next[0].geojson.type).toBe('MultiPolygon');
+    if (next[0].geojson.type === 'MultiPolygon') {
+      expect(next[0].geojson.coordinates).toHaveLength(80);
+    }
+  });
+
   it('keeps a real map name as the save default', () => {
     expect(suggestedRxSaveName(map([]), 'Warranty')).toBe('warranty_summer_knock_04122026');
+  });
+
+  it('copies a dense reference layer without rebuilding spray zones', () => {
+    const tiny: GeoJSON.Polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [115.071, -33.919],
+          [115.07101, -33.919],
+          [115.07101, -33.91899],
+          [115.071, -33.91899],
+          [115.071, -33.919],
+        ],
+      ],
+    };
+    const sourceZones = Array.from({ length: 60 }, (_, i) => ({
+      ...zone(tiny, 0),
+      id: `ref_${i}`,
+      label: `A:${i}`,
+    }));
+    const source = {
+      ...map(sourceZones),
+      id: 'ref_1',
+      kind: 'reference' as const,
+      name: 'airstrip_outlines',
+    };
+    const next = draftAfterCopy(map([zone(paddock, 45, true)]), source, paddock);
+    expect(next.spot).toBe(true);
+    expect(next.zones).toHaveLength(60);
+    expect(next.zones.every((item) => !item.isPaddockBase)).toBe(true);
+  });
+
+  it('clips imported shapefile zones to the selected paddock', () => {
+    const outside: GeoJSON.Polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [115.09, -33.92],
+          [115.1, -33.92],
+          [115.1, -33.91],
+          [115.09, -33.91],
+          [115.09, -33.92],
+        ],
+      ],
+    };
+    const draft = map([zone(paddock, 45, true)]);
+    const next = draftAfterImport(
+      draft,
+      {
+        zones: [zone(inner, 80), { ...zone(outside, 20), id: 'outside' }],
+        productLabel: 'Urea',
+        rateUnit: 'kg/ha',
+        productUnit: 'kg',
+      },
+      paddock
+    );
+    expect(next.zones.some((z) => z.rate === 80)).toBe(true);
+    expect(next.zones.some((z) => z.rate === 20)).toBe(false);
   });
 
   it('refuses save until a prescription has a paddock', () => {

@@ -17,6 +17,14 @@ export function zoneAreaHa(geojson: GeoJSON.Polygon | GeoJSON.MultiPolygon): num
   }
 }
 
+export function zoneAreaM2(geojson: GeoJSON.Polygon | GeoJSON.MultiPolygon): number {
+  try {
+    return turf.area({ type: 'Feature', properties: {}, geometry: geojson });
+  } catch {
+    return 0;
+  }
+}
+
 function toFeature(
   geom: GeoJSON.Polygon | GeoJSON.MultiPolygon
 ): GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon> {
@@ -61,6 +69,23 @@ export function unionZoneGeometry(
   return unionGeoms(geoms);
 }
 
+function polygonParts(
+  geom: GeoJSON.Polygon | GeoJSON.MultiPolygon
+): GeoJSON.Polygon[] {
+  if (geom.type === 'Polygon') return [geom];
+  return geom.coordinates.map((coordinates) => ({ type: 'Polygon', coordinates }));
+}
+
+/** Collect patches into one MultiPolygon without a geometric union. */
+export function combineZonePatches(
+  geoms: Array<GeoJSON.Polygon | GeoJSON.MultiPolygon>
+): GeoJSON.Polygon | GeoJSON.MultiPolygon | null {
+  const parts = geoms.flatMap(polygonParts);
+  if (parts.length === 0) return null;
+  if (parts.length === 1) return parts[0];
+  return { type: 'MultiPolygon', coordinates: parts.map((part) => part.coordinates) };
+}
+
 function unionGeoms(
   geoms: Array<GeoJSON.Polygon | GeoJSON.MultiPolygon>
 ): GeoJSON.Polygon | GeoJSON.MultiPolygon | null {
@@ -78,14 +103,47 @@ function unionGeoms(
   return geomFromFeature(acc);
 }
 
+function bboxesOverlap(
+  a: GeoJSON.Polygon | GeoJSON.MultiPolygon,
+  b: GeoJSON.Polygon | GeoJSON.MultiPolygon
+): boolean {
+  try {
+    const [aMinX, aMinY, aMaxX, aMaxY] = turf.bbox(toFeature(a));
+    const [bMinX, bMinY, bMaxX, bMaxY] = turf.bbox(toFeature(b));
+    return !(aMaxX < bMinX || aMinX > bMaxX || aMaxY < bMinY || aMinY > bMaxY);
+  } catch {
+    return true;
+  }
+}
+
+function coordinatesInsidePaddock(
+  geom: GeoJSON.Polygon | GeoJSON.MultiPolygon,
+  paddock: GeoJSON.Feature<GeoJSON.Polygon | GeoJSON.MultiPolygon>
+): boolean {
+  const polygons = geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates;
+  for (const rings of polygons) {
+    for (const ring of rings) {
+      for (const coord of ring) {
+        if (!turf.booleanPointInPolygon(turf.point(coord), paddock)) return false;
+      }
+    }
+  }
+  return true;
+}
+
 export function clipGeometryToPaddock(
   geom: GeoJSON.Polygon | GeoJSON.MultiPolygon,
-  paddockGeo: unknown
+  paddockGeo: unknown,
+  minAreaM2 = MIN_ZONE_AREA_M2
 ): GeoJSON.Polygon | GeoJSON.MultiPolygon | null {
   const paddock = asFeature(paddockGeo);
   if (!paddock?.geometry) return null;
+  if (!bboxesOverlap(geom, paddock.geometry)) return null;
+  if (coordinatesInsidePaddock(geom, paddock)) {
+    return turf.area(toFeature(geom)) < minAreaM2 ? null : geom;
+  }
   const clipped = intersectGeom(geom, paddock.geometry);
-  if (!clipped || turf.area(toFeature(clipped)) < MIN_ZONE_AREA_M2) return null;
+  if (!clipped || turf.area(toFeature(clipped)) < minAreaM2) return null;
   return clipped;
 }
 
@@ -166,7 +224,9 @@ export function paddockWithCutouts(
   const paddock = asFeature(paddockGeo);
   if (!paddock?.geometry) return null;
   let remain: GeoJSON.Polygon | GeoJSON.MultiPolygon = paddock.geometry;
-  for (const geom of cutouts) {
+  const pieces = cutouts.length > 8 ? [combineZonePatches(cutouts)].filter(Boolean) : cutouts;
+  for (const geom of pieces) {
+    if (!geom) continue;
     const next = differenceGeom(remain, geom);
     if (next) remain = next;
   }
@@ -220,7 +280,7 @@ export function reconcilePrescriptionZones(
   const drawn = working.filter((z) => !z.isPaddockBase);
   const split = splitOverlapsAmongDrawn(drawn);
   let withBase = base ? [recomputeBaseGeometry(base, paddockGeo, split), ...split] : split;
-  withBase = withBase.filter((z) => zoneAreaHa(z.geojson) > 0.0001);
+  withBase = withBase.filter((z) => zoneAreaM2(z.geojson) > 1);
   return renumberZones(withBase);
 }
 
