@@ -15,6 +15,8 @@ import { TraceOverlayLayers } from './TraceOverlay';
 import type { TraceImage } from './useTraceOverlay';
 import type { TraceImageBounds } from './traceTiff';
 import { ZoneVertexEditor } from './ZoneVertexEditor';
+import { GpsAlignLayer } from './GpsAlignLayer';
+import type { GpsPoint, GpsShift } from './gpsAlign';
 import type { HighlightDrawMode, HighlightLatLng } from '../../../src/lib/highlightPaintStroke';
 
 function PaddockOutline({
@@ -165,6 +167,18 @@ type Props = {
   traceZones?: PrescriptionZone[];
   editingZone?: PrescriptionZone | null;
   onZoneShape?: (geojson: GeoJSON.Polygon | GeoJSON.MultiPolygon) => void;
+  frameBlocks?: OrchardBlock[];
+  gpsAlign?: {
+    active: boolean;
+    picking: boolean;
+    adjusting: boolean;
+    mapPoint: GpsPoint | null;
+    gpsPoint: GpsPoint | null;
+    passes: import('./gpsAlign').GpsPass[];
+    shift: GpsShift;
+    onPickMapPoint: (point: GpsPoint) => void;
+    onShift: (shift: GpsShift) => void;
+  };
 };
 
 export function PrescriptionMapCanvas(props: Props) {
@@ -193,6 +207,8 @@ export function PrescriptionMapCanvas(props: Props) {
     traceZones = [],
     editingZone = null,
     onZoneShape,
+    frameBlocks,
+    gpsAlign,
   } = props;
   const traceActive = traceImages.length > 0 || traceZones.length > 0;
   const imageFrameKey = traceImages.map((image) => image.id).join('|');
@@ -272,7 +288,7 @@ export function PrescriptionMapCanvas(props: Props) {
           blocks={blocks}
           paddockId={paddockId}
           selectedId={traceSelectedId}
-          moving
+          moving={!gpsAlign?.active}
           onMove={onTraceMove}
         />
         <PaddockOutline
@@ -291,11 +307,24 @@ export function PrescriptionMapCanvas(props: Props) {
         )}
         <PaddockNameLayer blocks={blocks} />
         <FramePaddock
-          blocks={blocks}
+          blocks={frameBlocks ?? blocks}
           paddockId={paddockId}
           imageBounds={locatedBounds}
           frameKey={imageFrameKey}
         />
+        {gpsAlign?.active && (
+          <GpsAlignLayer
+            active={gpsAlign.active}
+            picking={gpsAlign.picking}
+            adjusting={gpsAlign.adjusting}
+            mapPoint={gpsAlign.mapPoint}
+            gpsPoint={gpsAlign.gpsPoint}
+            passes={gpsAlign.passes}
+            shift={gpsAlign.shift}
+            onPickMapPoint={gpsAlign.onPickMapPoint}
+            onShift={gpsAlign.onShift}
+          />
+        )}
         {canDraw && paintMode && drawing && (
           <HighlightPaintLayer
             painting

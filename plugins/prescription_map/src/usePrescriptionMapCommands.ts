@@ -29,6 +29,9 @@ import { readImportFile } from './prescriptionMapImport';
 import { buildPrescriptionShapefileZip, downloadBlob } from './prescriptionMapExport';
 import { RX_MAPS_FOLDER } from './prescriptionMapNaming';
 import type { PrescriptionMapDoc, PrescriptionZone } from './prescriptionMapTypes';
+import { shiftPolygon } from './gpsAlign';
+import { stationShiftForPaddock } from '../../../src/lib/rtkStation';
+import { useRtkStationStore } from '../../../src/lib/rtkStationStore';
 import type { ZoneColor } from './prescriptionZoneColors';
 
 export type ColoredZoneGeometry = {
@@ -326,8 +329,14 @@ export function usePrescriptionMapCommands(
       if (parsed.zones.length === 0) {
         throw new Error('No zone polygons found in that file.');
       }
-      if (isDetectionPolygonSet(parsed.zones.map((zone) => zone.geojson))) {
-        const kept = parsed.zones.flatMap((zone) => {
+      const stationStore = useRtkStationStore.getState();
+      const stations = stationStore.stations.length > 0 ? stationStore.stations : await stationStore.loadStations();
+      const stationShift = stationShiftForPaddock(paddockBlock, stations);
+      const importedZones = stationShift
+        ? parsed.zones.map((zone) => ({ ...zone, geojson: shiftPolygon(zone.geojson, stationShift) }))
+        : parsed.zones;
+      if (isDetectionPolygonSet(importedZones.map((zone) => zone.geojson))) {
+        const kept = importedZones.flatMap((zone) => {
           const clipped = clipGeometryToPaddock(zone.geojson, paddockBlock.geojson, 0);
           return clipped ? [{ ...zone, geojson: clipped }] : [];
         });
@@ -349,7 +358,7 @@ export function usePrescriptionMapCommands(
         hydrateDraft(saved);
         return;
       }
-      const next = draftAfterImport(draft, parsed, paddockBlock.geojson);
+      const next = draftAfterImport(draft, { ...parsed, zones: importedZones }, paddockBlock.geojson);
       const importedKept = next.zones.some((zone) => !zone.isPaddockBase);
       if (draft.kind === 'prescription' && !importedKept) {
         throw new Error(

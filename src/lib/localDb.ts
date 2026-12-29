@@ -1,22 +1,44 @@
 const DB_NAME = 'pufam-rx-v1';
-const DB_VERSION = 1;
+const DB_VERSION = 3;
 
 export const STORE_PADDOCKS = 'paddocks';
 export const STORE_MAPS = 'maps';
 export const STORE_OVERLAYS = 'overlays';
+export const STORE_STATIONS = 'rtk_stations';
+
+let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
       if (!db.objectStoreNames.contains(STORE_PADDOCKS)) db.createObjectStore(STORE_PADDOCKS, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(STORE_MAPS)) db.createObjectStore(STORE_MAPS, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(STORE_OVERLAYS)) db.createObjectStore(STORE_OVERLAYS);
+      if (!db.objectStoreNames.contains(STORE_STATIONS)) {
+        db.createObjectStore(STORE_STATIONS, { keyPath: 'id' });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Could not open the local project store.'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        db.close();
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error ?? new Error('Could not open the local project store.'));
+    };
+    req.onblocked = () => {
+      dbPromise = null;
+      reject(new Error('Close other Prescription tabs, then reload so the local store can update.'));
+    };
   });
+  return dbPromise;
 }
 
 function txDone(tx: IDBTransaction): Promise<void> {

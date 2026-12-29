@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Layers, Map as MapIcon } from 'lucide-react';
 import { blocksToLeafletBounds } from '../../../src/lib/farmBounds';
 import { useMapStore } from '../../../src/lib/mapStore';
+import { assignLegacyPaddocksToDefaultStation } from '../../../src/lib/rtkStationStore';
 import { LOCAL_PROJECT_ID } from '../../../src/lib/project';
 import { PrescriptionMapCanvas } from './PrescriptionMapCanvas';
 import { TraceOverlayControls } from './TraceOverlay';
@@ -52,7 +54,10 @@ export function PrescriptionMaps() {
 
   useEffect(() => {
     if (!farmId) return;
-    void loadData(farmId);
+    void (async () => {
+      await loadData(farmId);
+      await assignLegacyPaddocksToDefaultStation();
+    })();
   }, [farmId, loadData]);
 
   const draw = usePrescriptionZoneDraw({
@@ -208,6 +213,7 @@ export function PrescriptionMaps() {
     }, 0);
     return () => window.clearTimeout(handle);
   }, [draft, paddockBlock]);
+
   const totals = useMemo(() => {
     if (!draft || denseOutlines) return null;
     const productUnit = draft.productUnit ?? productUnitFromRateUnit(draft.rateUnit);
@@ -245,6 +251,9 @@ export function PrescriptionMaps() {
     <div className="p-3 sm:p-4 w-full min-w-0 space-y-3 pb-24 lg:pb-4">
       <div className="flex flex-wrap items-center gap-2">
         <h1 className="text-xl font-bold text-slate-900 mr-auto">Prescription maps</h1>
+        <Link to="/alignment" className="text-sm text-slate-600 underline">
+          Align this farm to the sprayer GPS
+        </Link>
         {canEdit && (
           <div className="flex flex-wrap gap-2">
             <button

@@ -50,6 +50,7 @@ export function emptyPaddock(
     irrigation: '',
     areaHa,
     geojson,
+    rtkStationId: null,
   };
 }
 

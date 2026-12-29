@@ -3,6 +3,7 @@ import { loadOverlayBlob } from './traceReferenceSave';
 import { readPhotoGps } from '../../weed_rx/src/photoGps';
 import { photoFootprintMetres } from '../../weed_rx/src/weedGround';
 import { boundsFromPlacement, placementFromBounds, type TracePlacement } from './tracePlacement';
+import { shiftPlacement, type GpsShift } from './gpsAlign';
 import { placementFromOverlay } from './traceOverlayRecord';
 import type { PrescriptionMapDoc, TraceOverlayRecord } from './prescriptionMapTypes';
 import { isTiffFile, tiffFileToOverlay, type TraceImageBounds } from './traceTiff';
@@ -196,6 +197,17 @@ export function useTraceOverlay() {
     );
   };
 
+  const shiftAllImages = (shift: GpsShift) => {
+    setImages((prev) =>
+      prev.map((image) => {
+        const placement = image.placement ?? (image.bounds ? placementFromBounds(image.bounds) : null);
+        if (!placement) return image;
+        const next = shiftPlacement(placement, shift);
+        return { ...image, placement: next, bounds: boundsFromPlacement(next) };
+      })
+    );
+  };
+
   const markImageSaved = (id: string, savedMapId: string) => {
     setImages((prev) => prev.map((image) => (image.id === id ? { ...image, savedMapId } : image)));
   };
@@ -274,6 +286,7 @@ export function useTraceOverlay() {
     removeImage,
     setImageOpacity,
     setImagePlacement,
+    shiftAllImages,
     markImageSaved,
     syncSavedOverlays,
     active: images.length > 0 || Boolean(underlayMapId),

@@ -52,6 +52,10 @@ async function readMaps(): Promise<PrescriptionMapDoc[]> {
   return maps;
 }
 
+export async function listPrescriptionMaps(): Promise<PrescriptionMapDoc[]> {
+  return readMaps();
+}
+
 async function notifyMaps(): Promise<void> {
   const maps = await readMaps();
   for (const listener of listeners) listener(maps);

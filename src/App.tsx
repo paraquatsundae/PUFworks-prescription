@@ -2,6 +2,7 @@ import { NavLink, Navigate, Route, Routes } from 'react-router-dom';
 import { PrescriptionMaps } from '../plugins/prescription_map/src/PrescriptionMaps';
 import { PaddocksPage } from './pages/PaddocksPage';
 import { SatellitePage } from './pages/SatellitePage';
+import { AlignmentPage } from './pages/AlignmentPage';
 import { esriApiKey } from './lib/esriBasemap';
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
@@ -17,6 +18,9 @@ export default function App() {
         </NavLink>
         <NavLink to="/maps" className={linkClass}>
           Prescription maps
+        </NavLink>
+        <NavLink to="/alignment" className={linkClass}>
+          Alignment
         </NavLink>
         <NavLink to="/satellite" className={linkClass}>
           Offline satellite
@@ -34,6 +38,7 @@ export default function App() {
           <Route path="/" element={<Navigate to="/maps" replace />} />
           <Route path="/paddocks" element={<PaddocksPage />} />
           <Route path="/maps" element={<PrescriptionMaps />} />
+          <Route path="/alignment" element={<AlignmentPage />} />
           <Route path="/weed-rx" element={<Navigate to="/maps" replace />} />
           <Route path="/satellite" element={<SatellitePage />} />
         </Routes>

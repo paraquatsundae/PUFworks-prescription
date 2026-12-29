@@ -4,6 +4,7 @@ import L from '../lib/leaflet-setup';
 import { useMapStore, emptyPaddock } from '../lib/mapStore';
 import { LOCAL_PROJECT_ID } from '../lib/project';
 import { paddocksFromFile } from '../lib/importPaddocks';
+import { useRtkStationStore, assignLegacyPaddocksToDefaultStation, withDefaultStation } from '../lib/rtkStationStore';
 import { polygonFeatureFromRing, areaHaFromRing, type LonLat } from '../lib/boundaryGeometry';
 import { blocksToLeafletBounds } from '../lib/farmBounds';
 import { getBasemapPack, type BasemapPack } from '../lib/basemapPack';
@@ -70,15 +71,20 @@ function PaddockOutlines() {
 
 export function PaddocksPage() {
   const { blocks, loadData, saveBlock, removeBlock } = useMapStore();
+  const { stations, loadStations } = useRtkStationStore();
   const [drawing, setDrawing] = useState(false);
   const [name, setName] = useState('New paddock');
   const [error, setError] = useState<string | null>(null);
   const [pack, setPack] = useState<BasemapPack | null>(null);
 
   useEffect(() => {
-    void loadData();
+    void (async () => {
+      await loadData();
+      await loadStations();
+      await assignLegacyPaddocksToDefaultStation();
+    })();
     void getBasemapPack(LOCAL_PROJECT_ID).then(setPack, () => setPack(null));
-  }, [loadData]);
+  }, [loadData, loadStations]);
 
   const center = useMemo(() => {
     const bounds = blocksToLeafletBounds(blocks);
@@ -88,7 +94,7 @@ export function PaddocksPage() {
 
   const finishDraw = async (ring: LonLat[]) => {
     const closed = polygonFeatureFromRing(ring);
-    await saveBlock(emptyPaddock(name.trim() || 'Paddock', closed, areaHaFromRing(ring)));
+    await saveBlock(await withDefaultStation(emptyPaddock(name.trim() || 'Paddock', closed, areaHaFromRing(ring))));
     setDrawing(false);
   };
 
@@ -114,7 +120,7 @@ export function PaddocksPage() {
               void paddocksFromFile(files)
                 .then(async (next) => {
                   if (next.length === 0) throw new Error('No paddock polygons in that file.');
-                  for (const block of next) await saveBlock(block);
+                  for (const block of next) await saveBlock(await withDefaultStation(block));
                 })
                 .catch((err) => setError(err instanceof Error ? err.message : 'Import failed.'));
             }}
@@ -165,6 +171,23 @@ export function PaddocksPage() {
               <p className="font-medium text-slate-800">{block.name}</p>
               <p className="text-xs text-slate-500">{block.areaHa != null ? `${block.areaHa} ha` : 'Area unknown'}</p>
             </div>
+            <label className="text-xs text-slate-600">
+              RTK station
+              <select
+                className="mt-1 block rounded-lg border px-2 py-1.5 text-sm"
+                value={block.rtkStationId ?? ''}
+                onChange={(e) => {
+                  void saveBlock({ ...block, rtkStationId: e.target.value || null });
+                }}
+              >
+                <option value="">Unassigned</option>
+                {stations.map((station) => (
+                  <option key={station.id} value={station.id}>
+                    {station.name}
+                  </option>
+                ))}
+              </select>
+            </label>
             <button
               type="button"
               className="text-sm text-red-700"
