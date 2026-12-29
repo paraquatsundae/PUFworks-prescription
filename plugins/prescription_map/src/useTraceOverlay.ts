@@ -68,6 +68,8 @@ async function sampleImageFile(file: File): Promise<{
       imageWidthPx: bitmap.width,
       imageHeightPx: bitmap.height,
       altitudeM: gps.altitudeM,
+      focalMm: gps.focalMm ?? undefined,
+      sensorWidthMm: gps.sensorWidthMm ?? undefined,
       manualWidthM: MANUAL_PHOTO_WIDTH_M,
       scale: 1,
     });

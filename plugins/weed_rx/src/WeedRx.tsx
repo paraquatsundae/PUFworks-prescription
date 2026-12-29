@@ -115,6 +115,8 @@ export function WeedRx() {
         lon: gps.lon,
         yawDeg: gps.yawDeg ?? 0,
         altitudeM: gps.altitudeM,
+        focalMm: gps.focalMm,
+        sensorWidthMm: gps.sensorWidthMm,
         widthPx: bitmap.width,
         heightPx: bitmap.height,
       });

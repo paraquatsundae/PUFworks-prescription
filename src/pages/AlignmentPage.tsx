@@ -33,6 +33,7 @@ import {
   type GpsShift,
 } from '../../plugins/prescription_map/src/gpsAlign';
 import { boundsFromPlacement, placementFromBounds } from '../../plugins/prescription_map/src/tracePlacement';
+import type { TraceImageBounds } from '../../plugins/prescription_map/src/traceTiff';
 
 function StationOutlines({ blocks }: { blocks: OrchardBlock[] }) {
   const map = useMap();
@@ -50,11 +51,45 @@ function StationOutlines({ blocks }: { blocks: OrchardBlock[] }) {
   return null;
 }
 
-function FrameStation({ blocks, imageKey }: { blocks: OrchardBlock[]; imageKey: string }) {
+function unionImageBounds(images: { bounds: TraceImageBounds | null }[]): TraceImageBounds | null {
+  const boxes = images.map((image) => image.bounds).filter((bounds): bounds is TraceImageBounds => Boolean(bounds));
+  if (boxes.length === 0) return null;
+  let south = boxes[0][0][0];
+  let west = boxes[0][0][1];
+  let north = boxes[0][1][0];
+  let east = boxes[0][1][1];
+  for (const [[boxSouth, boxWest], [boxNorth, boxEast]] of boxes) {
+    south = Math.min(south, boxSouth);
+    west = Math.min(west, boxWest);
+    north = Math.max(north, boxNorth);
+    east = Math.max(east, boxEast);
+  }
+  return [
+    [south, west],
+    [north, east],
+  ];
+}
+
+function FrameStation({
+  blocks,
+  imageKey,
+  images,
+}: {
+  blocks: OrchardBlock[];
+  imageKey: string;
+  images: { bounds: TraceImageBounds | null }[];
+}) {
   const map = useMap();
   useEffect(() => {
+    const imageBounds = unionImageBounds(images);
+    if (imageBounds) {
+      map.fitBounds(imageBounds, { padding: [32, 32], maxZoom: 17, animate: false });
+      return;
+    }
     const bounds = blocksToLeafletBounds(blocks);
-    if (bounds) map.fitBounds(bounds, { padding: [32, 32], maxZoom: 18, animate: false });
+    if (bounds) map.fitBounds(bounds, { padding: [32, 32], maxZoom: 17, animate: false });
+    // Reframe when the station or uploaded image set changes, not while a photo is dragged.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [map, blocks, imageKey]);
   return null;
 }
@@ -255,7 +290,7 @@ export function AlignmentPage() {
           />
           <StationOutlines blocks={previewBlocks} />
           <PaddockNameLayer blocks={previewBlocks} />
-          <FrameStation blocks={stationBlocks} imageKey={imageKey} />
+          <FrameStation blocks={stationBlocks} imageKey={imageKey} images={previewImages} />
           <GpsAlignLayer
             active
             picking={picking}

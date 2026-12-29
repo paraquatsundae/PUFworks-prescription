@@ -56,7 +56,11 @@ function gpsJpeg(): Uint8Array {
   app[1] = 0xe1;
   new DataView(app.buffer).setUint16(2, payload.length + 2, false);
   app.set(payload, 4);
-  const xmp = new TextEncoder().encode('drone-dji:RelativeAltitude="28.5" drone-dji:FlightYawDegree="90"');
+  return jpegFromExif(app, 'drone-dji:RelativeAltitude="28.5" drone-dji:FlightYawDegree="90"');
+}
+
+function jpegFromExif(app: Uint8Array, xmpText: string): Uint8Array {
+  const xmp = new TextEncoder().encode(xmpText);
   const jpeg = new Uint8Array(2 + app.length + xmp.length + 2);
   jpeg[0] = 0xff;
   jpeg[1] = 0xd8;
@@ -65,6 +69,12 @@ function gpsJpeg(): Uint8Array {
   jpeg[jpeg.length - 2] = 0xff;
   jpeg[jpeg.length - 1] = 0xd9;
   return jpeg;
+}
+
+function exifAppFromGpsJpeg(): Uint8Array {
+  const jpeg = gpsJpeg();
+  const appLength = new DataView(jpeg.buffer, jpeg.byteOffset, jpeg.byteLength).getUint16(4, false);
+  return jpeg.subarray(2, 2 + 2 + appLength);
 }
 
 describe('photo GPS and footprint', () => {
@@ -84,6 +94,32 @@ describe('photo GPS and footprint', () => {
     expect(gps?.lat).toBeCloseTo(-33.91);
     expect(gps?.lon).toBeCloseTo(115.08);
     expect(gps?.altitudeM).toBe(42);
+  });
+
+  it('reads Sentera above-ground height, yaw, and camera size', () => {
+    const jpeg = jpegFromExif(
+      exifAppFromGpsJpeg(),
+      'Camera:Yaw="345.0095" Camera:AboveGroundAltitude="140.355" Camera:PerspectiveFocalLength="5.4" Camera:PrincipalPoint="3.100, 2.325"'
+    );
+    const gps = readPhotoGps(jpeg);
+    expect(gps?.altitudeM).toBeCloseTo(140.355);
+    expect(gps?.yawDeg).toBeCloseTo(345.0095);
+    expect(gps?.focalMm).toBeCloseTo(5.4);
+    expect(gps?.sensorWidthMm).toBeCloseTo(6.2);
+  });
+
+  it('sizes a Sentera frame from above-ground height and the 5.4 mm lens', () => {
+    const sized = photoFootprintMetres({
+      imageWidthPx: 4000,
+      imageHeightPx: 3000,
+      altitudeM: 140.355,
+      focalMm: 5.4,
+      sensorWidthMm: 6.2,
+      manualWidthM: 80,
+      scale: 1,
+    });
+    expect(sized.widthM).toBeCloseTo(161.15, 1);
+    expect(sized.heightM).toBeCloseTo(120.86, 1);
   });
 
   it('builds a footprint around the photo coordinates', () => {

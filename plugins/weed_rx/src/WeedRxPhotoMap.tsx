@@ -14,6 +14,8 @@ export type PlacedPhoto = {
   lon: number;
   yawDeg: number;
   altitudeM: number | null;
+  focalMm: number | null;
+  sensorWidthMm: number | null;
   widthPx: number;
   heightPx: number;
 };
@@ -33,6 +35,8 @@ function PhotoLayer({
       imageWidthPx: photo.widthPx,
       imageHeightPx: photo.heightPx,
       altitudeM: photo.altitudeM,
+      focalMm: photo.focalMm ?? undefined,
+      sensorWidthMm: photo.sensorWidthMm ?? undefined,
       manualWidthM,
       scale,
     });
@@ -107,6 +111,8 @@ function FramePhotos({
         imageWidthPx: photo.widthPx,
         imageHeightPx: photo.heightPx,
         altitudeM: photo.altitudeM,
+        focalMm: photo.focalMm ?? undefined,
+        sensorWidthMm: photo.sensorWidthMm ?? undefined,
         manualWidthM,
         scale,
       });
