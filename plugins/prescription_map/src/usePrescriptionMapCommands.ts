@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import * as turf from '@turf/turf';
 import type { OrchardBlock } from '../../../src/lib/mapStoreTypes';
-import { zonesAfterAreaBreaks } from './areaZoneBreaks';
+import { asFeature } from '../../../src/lib/paddockExclusions';
+import { zonesAfterAreaBreaks, zonesWithoutSmallPatches } from './areaZoneBreaks';
+import { partCount } from './mergePatches';
 import {
   canSavePrescription,
   draftAfterCompare,
@@ -9,6 +12,7 @@ import {
   exportZipFilename,
   savedRxZipFilename,
   suggestedRxSaveName,
+  zonesAfterColorZones,
   zonesAfterDraw,
   zonesAfterMerge,
   zonesAfterRemove,
@@ -16,16 +20,14 @@ import {
 import {
   emptyPrescriptionMap,
   savePrescriptionMap,
+  savePrescriptionMaps,
   deletePrescriptionMap,
 } from './prescriptionMapFirestore';
-import { isDetectionPolygonSet } from '../../../src/lib/detectionPolygons';
-import {
-  addHueZonesToMap,
-  clipGeometryToPaddock,
-  reconcilePrescriptionZones,
-} from './prescriptionMapGeometry';
+import { boundaryClipper } from './mapContentCorrection';
+import { formatCount, tooManyZones, tooManyZonesMessage } from './zoneLimit';
+import { reconcilePrescriptionZones } from './prescriptionMapGeometry';
 import { deleteTraceOverlayFile } from './traceReferenceSave';
-import { readImportFile } from './prescriptionMapImport';
+import { readImportLayers } from './prescriptionMapImport';
 import { buildPrescriptionShapefileZip, downloadBlob } from './prescriptionMapExport';
 import { RX_MAPS_FOLDER } from './prescriptionMapNaming';
 import type { PrescriptionMapDoc, PrescriptionZone } from './prescriptionMapTypes';
@@ -41,6 +43,25 @@ export type ColoredZoneGeometry = {
 import type { usePrescriptionMapSession } from './usePrescriptionMapSession';
 
 type Session = ReturnType<typeof usePrescriptionMapSession>;
+
+function paddockNameForGeometry(
+  geom: GeoJSON.Polygon | GeoJSON.MultiPolygon | undefined,
+  blocks: OrchardBlock[],
+  currentPaddockId: string
+): string | null {
+  if (!geom) return null;
+  try {
+    const centre = turf.centroid({ type: 'Feature', properties: {}, geometry: geom });
+    for (const block of blocks) {
+      if (block.id === currentPaddockId) continue;
+      const feature = asFeature(block.geojson);
+      if (feature && turf.booleanPointInPolygon(centre, feature)) return block.name;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 export function usePrescriptionMapCommands(
   session: Session,
@@ -97,28 +118,31 @@ export function usePrescriptionMapCommands(
 
   const addColorZones = useCallback(
     (items: ColoredZoneGeometry[]) => {
-      if (!paddockBlock || !draft || items.length === 0) return;
-      const before = new Set(draft.zones.map((zone) => zone.id));
-      let zones = draft.zones;
-      if (items.length > 1) {
-        zones = addHueZonesToMap(
-          zones,
-          paddockBlock.geojson,
-          items,
-          draft.kind === 'prescription' ? 'prescription' : 'reference'
-        );
-      } else {
-        for (const item of items) {
-          zones = zonesAfterDraw({ ...draft, zones }, paddockBlock.geojson, item.geom, item.color);
-        }
+      if (!draft || items.length === 0) return;
+      if (draft.kind === 'prescription' && !paddockBlock) {
+        window.alert('Select a paddock before creating zones from the trace image.');
+        return;
       }
+      const before = new Set(draft.zones.map((zone) => zone.id));
+      const zones = zonesAfterColorZones(draft, paddockBlock?.geojson ?? null, items);
       const created = zones.filter((zone) => !before.has(zone.id)).map((zone) => zone.id);
-      setDraft({ ...draft, zones });
+      if (created.length === 0) {
+        const other = paddockBlock
+          ? paddockNameForGeometry(items[0]?.geom, blocks, paddockBlock.id)
+          : null;
+        window.alert(
+          other
+            ? `The colour zones sit on ${other}, outside this paddock. Choose ${other}, then create the zones again.`
+            : 'The colour zones sit outside this paddock. Move the image onto the paddock, then create the zones again.'
+        );
+        return;
+      }
+      setDraft((prev) => (prev ? { ...prev, zones } : prev));
       colorUndoIds.current = created;
-      setCanUndoColorZones(created.length > 0);
+      setCanUndoColorZones(true);
       setDirty(true);
     },
-    [draft, paddockBlock, setDraft, setDirty]
+    [blocks, draft, paddockBlock, setDraft, setDirty]
   );
 
   const undoColorZones = useCallback(() => {
@@ -202,17 +226,9 @@ export function usePrescriptionMapCommands(
     setSelectedZoneIds(new Set());
   };
 
-  const applyAreaBreaks = (breaks: number[]) => {
-    if (!draft || !canEdit) return;
-    const nextZones = zonesAfterAreaBreaks(
-      draft.zones,
-      breaks,
-      selectedZoneIds.size > 0 ? selectedZoneIds : undefined
-    );
-    const patchHeavy = nextZones.some((zone) => {
-      if (zone.geojson.type === 'Polygon') return false;
-      return zone.geojson.coordinates.length > 20;
-    });
+  const applyPatchEdit = (nextZones: PrescriptionZone[]) => {
+    if (!draft) return;
+    const patchHeavy = nextZones.some((zone) => partCount(zone.geojson) > 20);
     replaceDraft({
       ...draft,
       zones:
@@ -221,6 +237,16 @@ export function usePrescriptionMapCommands(
           : nextZones,
     });
     setSelectedZoneIds(new Set());
+  };
+
+  const applyAreaBreaks = (breaks: number[]) => {
+    if (!draft || !canEdit) return;
+    applyPatchEdit(zonesAfterAreaBreaks(draft.zones, breaks, selectedZoneIds));
+  };
+
+  const dropSmallPatchesFromZones = (minAreaM2: number) => {
+    if (!draft || !canEdit || !(minAreaM2 > 0)) return;
+    applyPatchEdit(zonesWithoutSmallPatches(draft.zones, minAreaM2, selectedZoneIds));
   };
 
   const removeSelectedZones = () => {
@@ -325,38 +351,56 @@ export function usePrescriptionMapCommands(
     }
     setImporting(true);
     try {
-      const parsed = await readImportFile(files);
-      if (parsed.zones.length === 0) {
-        throw new Error('No zone polygons found in that file.');
-      }
       const stationStore = useRtkStationStore.getState();
       const stations = stationStore.stations.length > 0 ? stationStore.stations : await stationStore.loadStations();
       const stationShift = stationShiftForPaddock(paddockBlock, stations);
-      const importedZones = stationShift
-        ? parsed.zones.map((zone) => ({ ...zone, geojson: shiftPolygon(zone.geojson, stationShift) }))
-        : parsed.zones;
-      if (isDetectionPolygonSet(importedZones.map((zone) => zone.geojson))) {
-        const kept = importedZones.flatMap((zone) => {
-          const clipped = clipGeometryToPaddock(zone.geojson, paddockBlock.geojson, 0);
-          return clipped ? [{ ...zone, geojson: clipped }] : [];
-        });
-        if (kept.length === 0) {
+      const clipper = boundaryClipper(paddockBlock.geojson);
+      const layers = await readImportLayers(files, {
+        fitOutline: (shape) => clipper?.clip(stationShift ? shiftPolygon(shape, stationShift) : shape) ?? null,
+      });
+      const problems = layers.flatMap((layer) => (layer.problem ? [layer.problem] : []));
+      const usable = layers.filter((layer) => !layer.problem && layer.zones.length > 0);
+      if (usable.length === 0) {
+        if (problems.length > 1 && problems.every((text) => text.startsWith('None of the outlines'))) {
           throw new Error(
             'None of those shapefile outlines overlap the selected paddock. Choose the matching paddock, then import again.'
           );
         }
-        const sourceName = files[0]?.name.replace(/\.[^.]+$/, '') || 'Detection outlines';
-        const saved = await savePrescriptionMap(
-          farmId,
-          emptyPrescriptionMap({
-            name: sourceName,
-            kind: 'reference',
-            paddockId: paddockId ?? paddockBlock.id,
-            zones: kept,
-          })
+        throw new Error(problems.join('\n\n') || 'No zone polygons found in that file.');
+      }
+      const parsed = usable[0];
+      if (parsed.outlines) {
+        const saved = await savePrescriptionMaps(
+          usable.map((layer) =>
+            emptyPrescriptionMap({
+              name: layer.name,
+              kind: 'reference',
+              paddockId: paddockId ?? paddockBlock.id,
+              zones: layer.zones,
+            })
+          )
         );
-        hydrateDraft(saved);
+        hydrateDraft(saved[0]);
+        const describe = (i: number) => {
+          const merged = usable[i].mergedShapes;
+          if (!merged) return `${formatCount(saved[i].zones.length)} shapes`;
+          return `${formatCount(merged)} shapes merged into one zone of ${formatCount(partCount(saved[i].zones[0].geojson))} patches`;
+        };
+        const summary =
+          saved.length > 1
+            ? `Imported ${saved.length} separate reference layers:\n${saved
+                .map((map, i) => `${map.name} (${describe(i)})`)
+                .join('\n')}\n\nSwitch between them with Open map.`
+            : '';
+        const message = [summary, ...problems].filter(Boolean).join('\n\n');
+        if (message) window.alert(message);
         return;
+      }
+      const importedZones = stationShift
+        ? parsed.zones.map((zone) => ({ ...zone, geojson: shiftPolygon(zone.geojson, stationShift) }))
+        : parsed.zones;
+      if (tooManyZones(draft.zones.length + importedZones.length)) {
+        throw new Error(tooManyZonesMessage(draft.name, draft.zones.length + importedZones.length));
       }
       const next = draftAfterImport(draft, { ...parsed, zones: importedZones }, paddockBlock.geojson);
       const importedKept = next.zones.some((zone) => !zone.isPaddockBase);
@@ -442,6 +486,7 @@ export function usePrescriptionMapCommands(
     updateDraftFields,
     mergeSelectedZones,
     applyAreaBreaks,
+    dropSmallPatchesFromZones,
     removeSelectedZones,
     openSaveDialog,
     confirmSaveRxMap,

@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState } from 'react';
 import { useMap } from 'react-leaflet';
 import { blocksToLeafletBounds } from '../../../src/lib/farmBounds';
 import L from '../../../src/lib/leaflet-setup';
+import { addDenseZones, isDenseZones } from './denseZoneLayers';
 import type { OrchardBlock } from '../../../src/lib/mapStoreTypes';
 import { HueZoneControls } from './HueZoneControls';
 import { TraceImageHandles } from './TraceImageHandles';
@@ -156,6 +157,19 @@ export function TraceOverlayLayers({
   useEffect(() => {
     if (zones.length === 0) return;
     const pane = ensureTracePane(map);
+    if (isDenseZones(zones)) {
+      return addDenseZones(
+        map,
+        zones,
+        (zone) => ({
+          color: zone.color?.stroke ?? '#0f172a',
+          weight: 1,
+          fillColor: zone.color?.fill ?? '#64748b',
+          fillOpacity: mapOpacity,
+        }),
+        pane
+      );
+    }
     const group = L.featureGroup().addTo(map);
     for (const zone of zones) {
       L.geoJSON(

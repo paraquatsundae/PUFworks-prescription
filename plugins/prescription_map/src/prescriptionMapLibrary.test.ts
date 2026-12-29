@@ -20,6 +20,18 @@ function map(
 }
 
 describe('prescriptionMapLibrary', () => {
+  it('lists spot maps saved from the editor and hides Weed RX maps', () => {
+    const groups = groupRxMapsByPaddock(
+      [
+        { ...map({ id: 's', name: 'spots', kind: 'prescription' }), spot: true },
+        { ...map({ id: 'w', name: 'weeds', kind: 'prescription', folder: 'Weed_rx' }), spot: true },
+      ],
+      () => ''
+    );
+    expect(groups.flatMap((g) => g.maps.map((m) => m.id))).toEqual(['s']);
+  });
+
+
   it('groups prescriptions by paddock and leaves references out', () => {
     const groups = groupRxMapsByPaddock(
       [

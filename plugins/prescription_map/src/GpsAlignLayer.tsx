@@ -67,7 +67,8 @@ export function GpsAlignLayer({
         keyboard: false,
       }).addTo(group);
     }
-    if (mapPoint) {
+    // While re-picking, hide the old marker so the ground marker underneath is visible.
+    if (mapPoint && !picking) {
       const shown = shiftPoint(mapPoint, shift);
       L.marker([shown.lat, shown.lon], {
         icon: markerIcon('#ea580c', 'Map point'),
@@ -78,7 +79,7 @@ export function GpsAlignLayer({
     return () => {
       map.removeLayer(group);
     };
-  }, [active, gpsPoint, map, mapPoint, passes, shift]);
+  }, [active, gpsPoint, map, mapPoint, passes, picking, shift]);
 
   useEffect(() => {
     if (!active || !picking) return;
@@ -102,6 +103,7 @@ export function GpsAlignLayer({
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
+      if (event.target instanceof Element && event.target.closest('.leaflet-control')) return;
       dragging = true;
       origin = shiftRef.current;
       start = map.mouseEventToLatLng(event);
@@ -143,11 +145,13 @@ export function GpsAlignLayer({
     container.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('pointermove', onPointerMove);
     window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
     container.style.cursor = 'grab';
     return () => {
       container.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointermove', onPointerMove);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
       map.dragging.enable();
       container.style.cursor = '';
     };

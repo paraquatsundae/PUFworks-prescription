@@ -196,4 +196,26 @@ describe('prescriptionMapGeometry', () => {
     );
     expect(zones.filter((z) => !z.isPaddockBase)).toHaveLength(3);
   });
+
+  it('drops hue bands that sit outside the paddock', () => {
+    const outside: GeoJSON.Polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [115.2, -33.8],
+          [115.21, -33.8],
+          [115.21, -33.79],
+          [115.2, -33.79],
+          [115.2, -33.8],
+        ],
+      ],
+    };
+    const zones = addHueZonesToMap(
+      reconcilePrescriptionZones([], paddock),
+      paddock,
+      [{ geom: outside, color: zoneColorFromHue(20) }],
+      'prescription'
+    );
+    expect(zones.filter((z) => !z.isPaddockBase)).toHaveLength(0);
+  });
 });

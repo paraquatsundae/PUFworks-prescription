@@ -13,6 +13,7 @@ import {
   isShapefileUpload,
   polygonFeaturesFromCollections,
 } from './shapefileImport';
+import { geojsonToWgs84 } from './wgs84';
 
 function areaHaFromFeature(feature: GeoJSON.Feature): number | undefined {
   try {
@@ -109,7 +110,7 @@ export async function paddocksFromFile(files: File | File[]): Promise<OrchardBlo
   }
 
   const text = await list[0].text();
-  const json = JSON.parse(text) as GeoJSON.GeoJSON;
+  const json = geojsonToWgs84(JSON.parse(text) as GeoJSON.GeoJSON);
   if (json.type === 'FeatureCollection') return paddocksFromCollection(json, 'Paddock');
   if (json.type === 'Feature') {
     const block = paddockFromFeature(json, list[0].name.replace(/\.[^.]+$/, ''));

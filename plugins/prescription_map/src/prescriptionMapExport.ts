@@ -4,6 +4,7 @@ import {
   preparePrescriptionZonesForExport,
   prescriptionMapToDeereFeatureCollection,
 } from './prescriptionMapDeere';
+import { assertWgs84Geometry } from '../../../src/lib/wgs84';
 import type { PrescriptionMapDoc } from './prescriptionMapTypes';
 import { slugForRxMapName } from './prescriptionMapNaming';
 
@@ -32,6 +33,9 @@ export async function buildPrescriptionShapefileZip(
     throw new Error('No exportable zones after clipping to the paddock.');
   }
   const shpBase = deereShapefileBaseName(map, options.baseName);
+  for (const zone of zones) {
+    assertWgs84Geometry(zone.geojson);
+  }
   const fc = prescriptionMapToDeereFeatureCollection(map, zones);
   const blob = (await shpwrite.zip(fc, {
     folder: DEERE_RX_FOLDER,

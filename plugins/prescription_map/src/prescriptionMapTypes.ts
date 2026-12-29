@@ -16,6 +16,11 @@ export type PrescriptionZone = {
   isPaddockBase?: boolean;
   color?: ZoneColor;
   geojson: GeoJSON.Polygon | GeoJSON.MultiPolygon;
+  /**
+   * Whole shape from before a GPS correction pushed part of it past the paddock
+   * boundary. Ignored once `geojson` no longer matches `clippedKey`.
+   */
+  unclipped?: { geojson: GeoJSON.Polygon | GeoJSON.MultiPolygon; clippedKey: string };
 };
 
 /** A placed trace image saved on a reference map. Bytes live in Storage. */
@@ -57,6 +62,8 @@ export type PrescriptionMapDoc = {
   /** Saved trace image and placement, used when this map is a reference layer. */
   traceOverlay?: TraceOverlayRecord | null;
   zones: PrescriptionZone[];
+  /** Zones a GPS correction pushed wholly outside the paddock, kept so undo can restore them. */
+  outsideZones?: PrescriptionZone[];
   createdAt: string;
   updatedAt: string;
 };

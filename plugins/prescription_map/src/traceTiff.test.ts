@@ -19,9 +19,21 @@ describe('traceTiff', () => {
     ]);
   });
 
-  it('does not treat a projected grid as longitude and latitude', () => {
+  it('converts a UTM raster grid to longitude and latitude', () => {
+    const bounds = leafletBoundsFromGeoTiff(
+      [313000, 6281500, 314200, 6282500],
+      { ProjectedCSTypeGeoKey: 32751 }
+    );
+    expect(bounds).not.toBeNull();
+    expect(bounds?.[0][1]).toBeGreaterThan(120.9);
+    expect(bounds?.[0][1]).toBeLessThan(121.1);
+    expect(bounds?.[0][0]).toBeGreaterThan(-33.7);
+    expect(bounds?.[1][0]).toBeLessThan(-33.5);
+  });
+
+  it('does not treat an unknown projected grid as longitude and latitude', () => {
     expect(
-      leafletBoundsFromGeoTiff([400000, 6200000, 401000, 6201000], { ProjectedCSTypeGeoKey: 32750 })
+      leafletBoundsFromGeoTiff([400000, 6200000, 401000, 6201000], { ProjectedCSTypeGeoKey: 3857 })
     ).toBeNull();
   });
 });

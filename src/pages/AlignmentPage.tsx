@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MapContainer, useMap } from 'react-leaflet';
 import { LOCAL_PROJECT_ID } from '../lib/project';
 import { useMapStore } from '../lib/mapStore';
@@ -16,7 +16,14 @@ import { TraceOverlayLayers } from '../../plugins/prescription_map/src/TraceOver
 import { GpsAlignControls } from '../../plugins/prescription_map/src/GpsAlignControls';
 import { GpsAlignLayer } from '../../plugins/prescription_map/src/GpsAlignLayer';
 import { usePrescriptionMaps } from '../../plugins/prescription_map/src/usePrescriptionMaps';
-import { applyStationAlignment } from '../../plugins/prescription_map/src/applyStationAlignment';
+import { clipperCache, paddockForMap } from '../../plugins/prescription_map/src/mapContentCorrection';
+import type { PrescriptionMapDoc } from '../../plugins/prescription_map/src/prescriptionMapTypes';
+import {
+  applyStationAlignment,
+  undoMovesBoundaries,
+  undoStationAlignment,
+  undoableShift,
+} from '../../plugins/prescription_map/src/applyStationAlignment';
 import {
   ZERO_SHIFT,
   addShift,
@@ -26,8 +33,11 @@ import {
   newPassId,
   parseGpsFields,
   parseHeading,
-  shiftBlock,
+  passCorrection,
+  shiftPolygon,
   shiftPlacement,
+  shiftTooLarge,
+  shiftTooLargeMessage,
   type GpsPass,
   type GpsPoint,
   type GpsShift,
@@ -48,6 +58,33 @@ function StationOutlines({ blocks }: { blocks: OrchardBlock[] }) {
       map.removeLayer(group);
     };
   }, [map, blocks]);
+  return null;
+}
+
+/** Saved zones of one map, moved by the preview correction. */
+function ContentsPreview({ doc, shift }: { doc: PrescriptionMapDoc | null; shift: GpsShift }) {
+  const map = useMap();
+  useEffect(() => {
+    if (!doc) return;
+    const coordinates = doc.zones
+      .filter((zone) => !zone.isPaddockBase)
+      .flatMap((zone) => {
+        const moved = shiftPolygon(zone.geojson, shift);
+        return moved.type === 'Polygon' ? [moved.coordinates] : moved.coordinates;
+      });
+    if (coordinates.length === 0) return;
+    const pane = map.getPane('rxPreview') ?? map.createPane('rxPreview');
+    pane.style.zIndex = '450';
+    pane.style.pointerEvents = 'none';
+    const renderer = L.canvas({ pane: 'rxPreview' });
+    const layer = L.geoJSON({ type: 'MultiPolygon', coordinates } as GeoJSON.MultiPolygon, {
+      interactive: false,
+      style: { renderer, color: '#ea580c', weight: 2, fillOpacity: 0.35 } as L.PathOptions,
+    }).addTo(map);
+    return () => {
+      map.removeLayer(layer);
+    };
+  }, [map, doc, shift]);
   return null;
 }
 
@@ -97,9 +134,13 @@ function FrameStation({
 export function AlignmentPage() {
   const { blocks, loadData, saveBlock } = useMapStore();
   const { stations, loadStations, saveStation } = useRtkStationStore();
-  const { maps } = usePrescriptionMaps(LOCAL_PROJECT_ID);
-  const trace = useTraceOverlay();
   const [stationId, setStationId] = useState<string | null>(null);
+  // New images start from the saved correction, so another measurement only adds the remainder.
+  const trace = useTraceOverlay(
+    () => stations.find((item) => item.id === stationId)?.correction ?? null
+  );
+  const { maps } = usePrescriptionMaps(LOCAL_PROJECT_ID);
+  const [previewMapId, setPreviewMapId] = useState('');
   const [stationName, setStationName] = useState('RTK station');
   const [pack, setPack] = useState<BasemapPack | null>(null);
   const [picking, setPicking] = useState(false);
@@ -111,22 +152,37 @@ export function AlignmentPage() {
   const [shift, setShift] = useState<GpsShift>(ZERO_SHIFT);
   const [applying, setApplying] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [dragAdjust, setDragAdjust] = useState(false);
+  const [passError, setPassError] = useState<string | null>(null);
+  // Images moved by each correction applied on this page visit, per station.
+  const shiftedImages = useRef(new Map<string, string[][]>());
 
   const station = stations.find((item) => item.id === stationId) ?? null;
   const stationBlocks = useMemo(() => paddocksOnStation(blocks, stationId), [blocks, stationId]);
-  const previewBlocks = useMemo(
-    () => stationBlocks.map((block) => shiftBlock(block, shift)),
-    [stationBlocks, shift]
-  );
+  const lastShift = undoableShift(station);
+  // A picked point is measured from the original position, so show that while picking.
+  const previewShift = picking ? ZERO_SHIFT : shift;
+  const stationMaps = useMemo(() => {
+    const ids = new Set(stationBlocks.map((block) => block.id));
+    const clipperFor = clipperCache();
+    return maps.filter((doc) => {
+      const block = paddockForMap(doc, blocks, clipperFor);
+      return Boolean(block && ids.has(block.id));
+    });
+  }, [maps, blocks, stationBlocks]);
+  const previewMaps = stationMaps.filter((doc) => doc.zones.some((zone) => !zone.isPaddockBase));
+  const previewMap = previewMaps.find((doc) => doc.id === previewMapId) ?? null;
+  const movesBoundaries = undoMovesBoundaries(station);
+  const mapCount = `${stationMaps.length} saved map${stationMaps.length === 1 ? '' : 's'}`;
   const previewImages = useMemo(
     () =>
       trace.images.map((image) => {
         const placement = image.placement ?? (image.bounds ? placementFromBounds(image.bounds) : null);
         if (!placement) return image;
-        const next = shiftPlacement(placement, shift);
+        const next = shiftPlacement(placement, previewShift);
         return { ...image, placement: next, bounds: boundsFromPlacement(next) };
       }),
-    [shift, trace.images]
+    [previewShift, trace.images]
   );
   const placingImages = !picking && passes.length === 0;
 
@@ -139,7 +195,42 @@ export function AlignmentPage() {
     setLonText('');
     setShift(ZERO_SHIFT);
     setApplying(false);
+    setDragAdjust(false);
+    setPassError(null);
   }, []);
+
+  const startPicking = () => {
+    setPicking(true);
+    setDragAdjust(false);
+    setPassError(null);
+  };
+
+  const undoCorrection = () => {
+    if (!station || !lastShift || applying) return;
+    const what = station.history?.length ? 'the last correction' : 'the whole saved correction';
+    if (
+      !window.confirm(
+        `Undo ${what} (${formatShift(lastShift)}) on ${station.name}? ${
+          movesBoundaries
+            ? 'An older version made this correction, so paddock boundaries and maps both move back.'
+            : 'Map contents move back. Paddock boundaries stay where they are.'
+        }`
+      )
+    ) {
+      return;
+    }
+    setApplying(true);
+    void undoStationAlignment(station.id)
+      .then((reverse) => {
+        const ids = shiftedImages.current.get(station.id)?.pop();
+        if (ids) trace.shiftAllImages(reverse, ids);
+        resetPasses();
+      })
+      .catch((err) => {
+        window.alert(err instanceof Error ? err.message : 'Could not undo the station alignment.');
+        setApplying(false);
+      });
+  };
 
   useEffect(() => {
     void (async () => {
@@ -175,7 +266,8 @@ export function AlignmentPage() {
         <p className="text-sm text-slate-500">
           Fly a small section that includes the ground marker, upload those processed images, then
           drive the boom spray over the marker from different approach headings. The average
-          correction is applied to every paddock on the same RTK station.
+          correction moves the map contents on every paddock that uses the same RTK station.
+          Paddock boundaries stay fixed.
         </p>
       </div>
 
@@ -231,18 +323,38 @@ export function AlignmentPage() {
       {loadError && <p className="text-sm text-red-700">{loadError}</p>}
 
       {station && (
-        <p className="text-sm text-slate-600">
-          {stationBlocks.length} paddock{stationBlocks.length === 1 ? '' : 's'} on {station.name}.
-          {stationHasCorrection(station)
-            ? ` Saved station correction: ${formatShift(station.correction)}.`
-            : ' No station correction saved yet.'}
+        <div className="flex flex-wrap items-center gap-3">
+          <p className="text-sm text-slate-600">
+            {stationBlocks.length} paddock{stationBlocks.length === 1 ? '' : 's'} and {mapCount} on{' '}
+            {station.name}.
+            {stationHasCorrection(station)
+              ? ` Saved station correction: ${formatShift(station.correction)}.`
+              : ' No station correction saved yet.'}
+          </p>
+          {lastShift && (
+            <button
+              type="button"
+              disabled={applying}
+              onClick={undoCorrection}
+              className="px-3 py-1.5 rounded-lg border text-sm font-medium disabled:opacity-40"
+            >
+              Undo last correction
+            </button>
+          )}
+        </div>
+      )}
+
+      {movesBoundaries && (
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          An older version saved this correction and moved the paddock boundaries with it. Undo it to
+          put the boundaries back, then apply the correction again.
         </p>
       )}
 
       <div className="rounded-xl border bg-white p-3 space-y-2">
         <p className="text-sm font-medium text-slate-800">Paddocks on this station</p>
         <p className="text-xs text-slate-500">
-          Tick every paddock that uses this RTK base. Applying a correction moves all of them together.
+          Tick every paddock that uses this RTK base. Applying a correction moves the map contents in all of them together.
         </p>
         <ul className="grid sm:grid-cols-2 lg:grid-cols-3 gap-1 text-sm">
           {blocks.map((block) => (
@@ -265,6 +377,24 @@ export function AlignmentPage() {
         </ul>
       </div>
 
+      {previewMaps.length > 0 && (
+        <label className="text-sm block">
+          <span className="text-xs text-slate-500 block mb-1">Preview a saved map</span>
+          <select
+            className="rounded-lg border px-3 py-2 min-w-56"
+            value={previewMap?.id ?? ''}
+            onChange={(e) => setPreviewMapId(e.target.value)}
+          >
+            <option value="">None</option>
+            {previewMaps.map((doc) => (
+              <option key={doc.id} value={doc.id}>
+                {doc.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+
       <div className="h-[min(70vh,760px)] rounded-xl overflow-hidden border">
         <MapContainer center={center} zoom={15} maxZoom={24} className="h-full w-full">
           <OrchardMapBasemapLayers
@@ -277,7 +407,7 @@ export function AlignmentPage() {
             images={previewImages}
             mapOpacity={0.7}
             zones={[]}
-            blocks={previewBlocks}
+            blocks={stationBlocks}
             paddockId={null}
             selectedId={trace.selectedId}
             moving={placingImages}
@@ -288,18 +418,26 @@ export function AlignmentPage() {
               );
             }}
           />
-          <StationOutlines blocks={previewBlocks} />
-          <PaddockNameLayer blocks={previewBlocks} />
+          <StationOutlines blocks={stationBlocks} />
+          <ContentsPreview doc={previewMap} shift={previewShift} />
+          <PaddockNameLayer blocks={stationBlocks} />
           <FrameStation blocks={stationBlocks} imageKey={imageKey} images={previewImages} />
           <GpsAlignLayer
             active
             picking={picking}
-            adjusting={Boolean(mapPoint && passes.length > 0) && !picking}
+            adjusting={dragAdjust && Boolean(mapPoint && passes.length > 0) && !picking}
             mapPoint={mapPoint}
             gpsPoint={averageGpsPoint(passes)}
             passes={passes}
-            shift={shift}
+            shift={previewShift}
             onPickMapPoint={(point) => {
+              const far = passes.map((pass) => passCorrection(point, pass)).find(shiftTooLarge);
+              if (far) {
+                setPassError(shiftTooLargeMessage(far));
+                setPicking(false);
+                return;
+              }
+              setPassError(null);
               setMapPoint(point);
               setPicking(false);
               const average = averagePassShift(point, passes);
@@ -333,9 +471,13 @@ export function AlignmentPage() {
         <button
           type="button"
           className="px-3 py-2 rounded-lg bg-slate-900 text-white text-sm font-semibold"
-          onClick={() => setPicking(true)}
+          onClick={picking && mapPoint ? () => setPicking(false) : startPicking}
         >
-          {mapPoint ? 'Click the marker again' : 'Click the marker on the map'}
+          {picking && mapPoint
+            ? 'Cancel and keep the current point'
+            : mapPoint
+              ? 'Click the marker again'
+              : 'Click the marker on the map'}
         </button>
       </div>
 
@@ -349,6 +491,8 @@ export function AlignmentPage() {
         lonText={lonText}
         shift={shift}
         applying={applying}
+        dragAdjust={dragAdjust}
+        error={passError}
         canStart
         cancelLabel="Reset passes"
         onStart={() => undefined}
@@ -371,7 +515,15 @@ export function AlignmentPage() {
             window.alert('Enter the boom spray latitude and longitude from the GPS screen.');
             return;
           }
-          const nextPasses = [...passes, { id: newPassId(), headingDeg: heading, gps: parsed }];
+          const pass = { id: newPassId(), headingDeg: heading, gps: parsed };
+          const correction = passCorrection(mapPoint, pass);
+          if (shiftTooLarge(correction)) {
+            setPassError(shiftTooLargeMessage(correction));
+            return;
+          }
+          setPassError(null);
+          setDragAdjust(false);
+          const nextPasses = [...passes, pass];
           setPasses(nextPasses);
           setLatText('');
           setLonText('');
@@ -383,11 +535,19 @@ export function AlignmentPage() {
           setPasses(nextPasses);
           const average = mapPoint ? averagePassShift(mapPoint, nextPasses) : null;
           setShift(average ?? ZERO_SHIFT);
+          setDragAdjust(false);
+          setPassError(null);
         }}
-        onPickAgain={() => setPicking(true)}
+        onPickAgain={startPicking}
+        onCancelPick={() => setPicking(false)}
+        onDragAdjust={(on) => {
+          setPicking(false);
+          setDragAdjust(on);
+        }}
         onNudge={(eastM, northM) => setShift((current) => addShift(current, { eastM, northM }))}
         onMatch={() => {
           if (!mapPoint) return;
+          setDragAdjust(false);
           const average = averagePassShift(mapPoint, passes);
           if (average) setShift(average);
         }}
@@ -399,19 +559,21 @@ export function AlignmentPage() {
           const count = stationBlocks.length;
           if (
             !window.confirm(
-              `Apply this correction to ${count} paddock${count === 1 ? '' : 's'} on ${station.name}?`
+              `Move the contents of ${mapCount} on ${station.name} ${formatShift(shift)}?\n\nLater imports and images for ${
+                count === 1 ? 'this paddock' : `these ${count} paddocks`
+              } get the same correction. Paddock boundaries stay where they are.`
             )
           ) {
             return;
           }
           setApplying(true);
           void applyStationAlignment({
-            farmId: LOCAL_PROJECT_ID,
             station,
             shift,
-            maps,
           })
             .then(() => {
+              const stack = shiftedImages.current.get(station.id) ?? [];
+              shiftedImages.current.set(station.id, [...stack, trace.images.map((image) => image.id)]);
               trace.shiftAllImages(shift);
               resetPasses();
             })

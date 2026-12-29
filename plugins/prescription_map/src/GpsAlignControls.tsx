@@ -8,6 +8,8 @@ import {
   passCorrection,
   shiftDistanceM,
   shiftPoint,
+  shiftTooLarge,
+  shiftTooLargeMessage,
   type GpsPass,
   type GpsPoint,
   type GpsShift,
@@ -23,6 +25,8 @@ type Props = {
   lonText: string;
   shift: GpsShift;
   applying: boolean;
+  dragAdjust: boolean;
+  error: string | null;
   canStart: boolean;
   cancelLabel?: string;
   onStart: () => void;
@@ -33,6 +37,8 @@ type Props = {
   onAddPass: () => void;
   onRemovePass: (id: string) => void;
   onPickAgain: () => void;
+  onCancelPick: () => void;
+  onDragAdjust: (on: boolean) => void;
   onNudge: (eastM: number, northM: number) => void;
   onMatch: () => void;
   onApply: () => void;
@@ -48,6 +54,8 @@ export function GpsAlignControls({
   lonText,
   shift,
   applying,
+  dragAdjust,
+  error,
   canStart,
   cancelLabel = 'Cancel',
   onStart,
@@ -58,6 +66,8 @@ export function GpsAlignControls({
   onAddPass,
   onRemovePass,
   onPickAgain,
+  onCancelPick,
+  onDragAdjust,
   onNudge,
   onMatch,
   onApply,
@@ -95,7 +105,7 @@ export function GpsAlignControls({
         <li>Mark a known point on the ground.</li>
         <li>Click that same point on the map.</li>
         <li>Pass over the mark, note the approach heading, and enter the GPS reading.</li>
-        <li>Repeat from other headings, then apply the average correction to every paddock on this RTK station.</li>
+        <li>Repeat from other headings, then apply the average correction to the map contents on this RTK station. Paddock boundaries stay fixed.</li>
       </ol>
 
       <div className="rounded-md bg-slate-50 px-2 py-2 space-y-1">
@@ -105,10 +115,19 @@ export function GpsAlignControls({
             {mapPoint ? formatGpsPoint(mapPoint) : picking ? 'Click the marked point on the map' : 'Not set'}
           </span>
         </p>
-        {mapPoint && (
+        {mapPoint && !picking && (
           <button type="button" onClick={onPickAgain} className="text-xs text-slate-600 underline">
             Click the map point again
           </button>
+        )}
+        {mapPoint && picking && (
+          <p className="text-xs text-slate-600">
+            The map is back in its original position. Click the marker again, or{' '}
+            <button type="button" onClick={onCancelPick} className="underline">
+              keep the current point
+            </button>
+            .
+          </p>
         )}
       </div>
 
@@ -175,6 +194,12 @@ export function GpsAlignControls({
         help cancel antenna and boom offset. Paste a pair into either box if needed.
       </p>
 
+      {error && (
+        <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-2 py-2 text-red-800">
+          {error}
+        </p>
+      )}
+
       {passes.length > 0 && (
         <ul className="divide-y rounded-md border">
           {passes.map((pass, index) => {
@@ -212,10 +237,28 @@ export function GpsAlignControls({
             <button type="button" onClick={onMatch} className="px-2 py-1 rounded border text-xs">
               Use the average
             </button>
+            <button
+              type="button"
+              aria-pressed={dragAdjust}
+              onClick={() => onDragAdjust(!dragAdjust)}
+              className={`px-2 py-1 rounded border text-xs ${dragAdjust ? 'bg-slate-900 text-white' : ''}`}
+            >
+              {dragAdjust ? 'Finish dragging' : 'Adjust by dragging'}
+            </button>
           </div>
+          <p className="text-xs text-slate-500">
+            {dragAdjust
+              ? 'Dragging on the map now changes the correction. Finish dragging to pan the map again.'
+              : 'Dragging on the map pans the view and leaves the correction alone.'}
+          </p>
+          {shiftTooLarge(shift) && (
+            <p role="alert" className="rounded-md border border-red-200 bg-red-50 px-2 py-2 text-red-800">
+              {shiftTooLargeMessage(shift)}
+            </p>
+          )}
           <button
             type="button"
-            disabled={applying}
+            disabled={applying || picking || shiftTooLarge(shift)}
             onClick={onApply}
             className="px-3 py-2 rounded-lg bg-orange-600 text-white text-sm font-semibold disabled:opacity-40"
           >

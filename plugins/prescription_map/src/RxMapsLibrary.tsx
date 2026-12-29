@@ -97,7 +97,7 @@ export function RxMapsLibrary({
           <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500 px-1 mb-1">
             Reference layers
           </h4>
-          <ul className="max-h-32 overflow-y-auto divide-y bg-white rounded-lg border text-sm">
+          <ul className="max-h-52 overflow-y-auto divide-y bg-white rounded-lg border text-sm">
             {references.map((map) => (
               <MapRow
                 key={map.id}

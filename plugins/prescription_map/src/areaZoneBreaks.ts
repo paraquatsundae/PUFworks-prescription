@@ -51,8 +51,11 @@ export function zonesAfterAreaBreaks(
   if (chosen.length === 0) return zones;
 
   const bands: PrescriptionZone[][] = Array.from({ length: breaks.length + 1 }, () => []);
+  const only = chosen.length === 1 ? chosen[0] : null;
   for (const zone of chosen) {
-    bands[areaBandIndex(zoneAreaM2(zone.geojson), breaks)].push(zone);
+    for (const patch of zonePatches(zone)) {
+      bands[areaBandIndex(patchAreaM2(patch), breaks)].push({ ...zone, geojson: patch });
+    }
   }
 
   const grouped: PrescriptionZone[] = [];
@@ -64,8 +67,8 @@ export function zonesAfterAreaBreaks(
       id: newZoneId(),
       label: `Zone ${grouped.length + 1}`,
       groupId: null,
-      rate: null,
-      value: null,
+      rate: only?.rate ?? null,
+      value: only?.value ?? null,
       isPaddockBase: false,
       color: zoneColorForIndex(index),
       geojson,
@@ -74,4 +77,39 @@ export function zonesAfterAreaBreaks(
 
   const keep = zones.filter((zone) => zone.isPaddockBase || !chosenIds.has(zone.id));
   return renumberZones([...keep, ...grouped]);
+}
+
+const areaCache = new WeakMap<object, number>();
+
+/** The separate patches inside a zone. */
+export function zonePatches(zone: PrescriptionZone): GeoJSON.Polygon[] {
+  if (zone.geojson.type === 'Polygon') return [zone.geojson];
+  return zone.geojson.coordinates.map((coordinates) => ({ type: 'Polygon', coordinates }));
+}
+
+export function patchAreaM2(patch: GeoJSON.Polygon | GeoJSON.MultiPolygon): number {
+  let area = areaCache.get(patch.coordinates);
+  if (area === undefined) {
+    area = zoneAreaM2(patch);
+    areaCache.set(patch.coordinates, area);
+  }
+  return area;
+}
+
+/** Drop every patch smaller than `minAreaM2`. Zones left empty are removed. */
+export function zonesWithoutSmallPatches(
+  zones: PrescriptionZone[],
+  minAreaM2: number,
+  selectedIds?: ReadonlySet<string>
+): PrescriptionZone[] {
+  return zones.flatMap((zone) => {
+    if (zone.isPaddockBase || (selectedIds && selectedIds.size > 0 && !selectedIds.has(zone.id))) return [zone];
+    const patches = zonePatches(zone);
+    const kept = patches.filter((patch) => patchAreaM2(patch) >= minAreaM2);
+    if (kept.length === patches.length) return [zone];
+    const geojson = combineZonePatches(kept);
+    if (!geojson) return [];
+    const { unclipped: _dropped, ...rest } = zone;
+    return [{ ...rest, geojson }];
+  });
 }

@@ -15,6 +15,7 @@ import { TraceOverlayLayers } from './TraceOverlay';
 import type { TraceImage } from './useTraceOverlay';
 import type { TraceImageBounds } from './traceTiff';
 import { ZoneVertexEditor } from './ZoneVertexEditor';
+import { addDenseZones, isDenseZones } from './denseZoneLayers';
 import { GpsAlignLayer } from './GpsAlignLayer';
 import type { GpsPoint, GpsShift } from './gpsAlign';
 import type { HighlightDrawMode, HighlightLatLng } from '../../../src/lib/highlightPaintStroke';
@@ -64,6 +65,17 @@ function ZoneLayers({
 }) {
   const map = useMap();
   useEffect(() => {
+    if (isDenseZones(zones)) {
+      return addDenseZones(map, zones, (zone) => {
+        const selected = selectedIds.has(zone.id);
+        return {
+          color: highlightDiff ? '#7c3aed' : selected ? '#0f172a' : (zone.color?.stroke ?? '#ea580c'),
+          weight: selected ? 3 : 2,
+          fillColor: highlightDiff ? '#a78bfa' : (zone.color?.fill ?? '#f97316'),
+          fillOpacity: traceActive ? 0.12 : selected ? 0.5 : 0.32,
+        };
+      });
+    }
     const group = L.featureGroup().addTo(map);
     for (const zone of zones) {
       const feature = { type: 'Feature' as const, properties: {}, geometry: zone.geojson };

@@ -1,9 +1,12 @@
 import type { PrescriptionMapDoc } from './prescriptionMapTypes';
 import { RX_MAPS_FOLDER } from './prescriptionMapNaming';
 
-/** Drone weed maps are a separate pack. The hand-drawn editor does not open them. */
+/**
+ * Drone weed maps are a separate pack. The hand-drawn editor does not open them.
+ * Spot maps made in the editor by copying from a reference layer stay visible.
+ */
 export function isHandDrawnMap(map: PrescriptionMapDoc): boolean {
-  return map.spot !== true;
+  return map.spot !== true || map.kind === 'reference' || map.folder === RX_MAPS_FOLDER;
 }
 
 export function isRxLibraryMap(map: PrescriptionMapDoc): boolean {

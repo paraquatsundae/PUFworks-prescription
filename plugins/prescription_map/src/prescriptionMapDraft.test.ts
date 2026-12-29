@@ -5,6 +5,7 @@ import {
   draftAfterImport,
   draftFromServerMap,
   suggestedRxSaveName,
+  zonesAfterColorZones,
   zonesAfterMerge,
   zonesAfterRemove,
 } from './prescriptionMapDraft';
@@ -167,6 +168,33 @@ describe('prescriptionMapDraft', () => {
     expect(next.spot).toBe(true);
     expect(next.zones).toHaveLength(60);
     expect(next.zones.every((item) => !item.isPaddockBase)).toBe(true);
+  });
+
+  it('does not add colour zones that sit outside the selected paddock', () => {
+    const outside: GeoJSON.Polygon = {
+      type: 'Polygon',
+      coordinates: [
+        [
+          [115.2, -33.8],
+          [115.21, -33.8],
+          [115.21, -33.79],
+          [115.2, -33.79],
+          [115.2, -33.8],
+        ],
+      ],
+    };
+    const draft = map([zone(paddock, 45, true)]);
+    const next = zonesAfterColorZones(draft, paddock, [{ geom: outside }]);
+    expect(next.filter((item) => !item.isPaddockBase)).toHaveLength(0);
+  });
+
+  it('adds hue zones to a reference map without a paddock', () => {
+    const draft = { ...map([]), kind: 'reference' as const, paddockId: null };
+    const next = zonesAfterColorZones(draft, null, [
+      { geom: inner },
+      { geom: paddock },
+    ]);
+    expect(next).toHaveLength(2);
   });
 
   it('clips imported shapefile zones to the selected paddock', () => {

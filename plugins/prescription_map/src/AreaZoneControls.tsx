@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { percentileAreaBreaks, zoneAreaM2 } from './areaZoneBreaks';
+import { patchAreaM2, percentileAreaBreaks, zonePatches } from './areaZoneBreaks';
 import type { PrescriptionZone } from './prescriptionMapTypes';
 import { zoneColorForIndex } from './prescriptionZoneColors';
 
@@ -26,11 +26,13 @@ export function AreaZoneControls({
   selectedIds,
   disabled,
   onApply,
+  onDropSmaller,
 }: {
   zones: PrescriptionZone[];
   selectedIds: Set<string>;
   disabled: boolean;
   onApply: (breaks: number[]) => void;
+  onDropSmaller: (minAreaM2: number) => void;
 }) {
   const targets = useMemo(() => {
     const chosen = zones.filter((zone) => {
@@ -38,11 +40,20 @@ export function AreaZoneControls({
       if (selectedIds.size === 0) return true;
       return selectedIds.has(zone.id);
     });
-    return chosen.map((zone) => zoneAreaM2(zone.geojson)).filter((area) => area > 0);
+    return chosen
+      .flatMap((zone) => zonePatches(zone).map(patchAreaM2))
+      .filter((area) => area > 0)
+      .sort((a, b) => a - b);
   }, [zones, selectedIds]);
 
-  const minArea = targets.length ? Math.min(...targets) : 0;
-  const maxArea = targets.length ? Math.max(...targets) : 0;
+  const minArea = targets[0] ?? 0;
+  const maxArea = targets[targets.length - 1] ?? 0;
+  const [minimum, setMinimum] = useState('');
+  const cutoff = Number(minimum);
+  const dropCount = useMemo(
+    () => (cutoff > 0 ? targets.filter((area) => area < cutoff).length : 0),
+    [targets, cutoff]
+  );
   const [count, setCount] = useState(3);
   const [breaks, setBreaks] = useState(() => percentileAreaBreaks(targets, 3));
 
@@ -71,6 +82,37 @@ export function AreaZoneControls({
 
   return (
     <div className="space-y-2 rounded-lg border px-2 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="text-xs text-slate-600 flex items-center gap-2">
+          Drop patches under
+          <input
+            type="number"
+            min={0}
+            step="any"
+            className="w-16 rounded border px-1.5 py-1"
+            value={minimum}
+            disabled={disabled}
+            onChange={(e) => setMinimum(e.target.value)}
+          />
+          m²
+        </label>
+        <button
+          type="button"
+          className="px-2 py-1.5 rounded-lg border text-xs font-semibold disabled:opacity-40"
+          disabled={disabled || dropCount === 0 || dropCount === targets.length}
+          onClick={() => {
+            onDropSmaller(cutoff);
+            setMinimum('');
+          }}
+        >
+          {dropCount > 0 ? `Drop ${dropCount.toLocaleString('en-AU')}` : 'Drop'}
+        </button>
+      </div>
+      <p className="text-xs text-slate-500">
+        {dropCount > 0 && dropCount === targets.length
+          ? 'That would remove every patch.'
+          : `${targets.length.toLocaleString('en-AU')} patches, ${formatArea(minArea)} to ${formatArea(maxArea)}.`}
+      </p>
       <div className="flex flex-wrap items-center gap-2">
         <label className="text-xs text-slate-600 flex items-center gap-2">
           Area zones

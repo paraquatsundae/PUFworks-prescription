@@ -2,9 +2,11 @@
  * Pure edits for an open prescription draft. The page and hooks call these
  * so zone clipping, rates, and names stay in one place.
  */
+import { boundaryClipper, clipZonesKeepingWhole } from './mapContentCorrection';
 import { compareReferenceMaps } from './prescriptionMapCompare';
 import {
   addDrawnZoneToMap,
+  addHueZonesToMap,
   clipGeometryToPaddock,
   combineZonePatches,
   reconcilePrescriptionZones,
@@ -55,6 +57,30 @@ export function zonesAfterDraw(
       geojson: geo,
     },
   ];
+}
+
+/** Place colour or hue-band geometries onto the open map. */
+export function zonesAfterColorZones(
+  draft: PrescriptionMapDoc,
+  paddockGeo: unknown,
+  items: Array<{
+    geom: GeoJSON.Polygon | GeoJSON.MultiPolygon;
+    color?: ZoneColor;
+  }>
+): PrescriptionZone[] {
+  let zones = draft.zones;
+  if (items.length > 1) {
+    return addHueZonesToMap(
+      zones,
+      paddockGeo,
+      items,
+      draft.kind === 'prescription' ? 'prescription' : 'reference'
+    );
+  }
+  for (const item of items) {
+    zones = zonesAfterDraw({ ...draft, zones }, paddockGeo, item.geom, item.color);
+  }
+  return zones;
 }
 
 /** Tick two or more zones and combine them. The kept zone is the first ticked one in the list. */
@@ -140,21 +166,27 @@ export function draftAfterCopy(
     .map((z) => ({ ...z, id: newZoneId() }));
   const dense =
     source.kind === 'reference' || isDetectionPolygonSet(copied.map((zone) => zone.geojson));
+  const { outsideZones: _replaced, ...target } = draft;
+  const clipper = draft.kind === 'prescription' ? boundaryClipper(paddockGeo) : null;
+  const fitted = clipper ? clipZonesKeepingWhole(copied, clipper) : { zones: copied, outside: [] };
+  const outside = fitted.outside.length > 0 ? { outsideZones: fitted.outside } : {};
   if (dense) {
     return {
-      ...draft,
+      ...target,
+      ...outside,
       spot: true,
-      zones: copied,
+      zones: fitted.zones,
       productLabel: source.productLabel || draft.productLabel,
       rateUnit: source.rateUnit || draft.rateUnit,
     };
   }
-  let zones = copied;
+  let zones = fitted.zones;
   if (draft.kind === 'prescription') {
     zones = reconcilePrescriptionZones(zones, paddockGeo);
   }
   return {
-    ...draft,
+    ...target,
+    ...outside,
     zones,
     productLabel: source.productLabel,
     rateUnit: source.rateUnit,

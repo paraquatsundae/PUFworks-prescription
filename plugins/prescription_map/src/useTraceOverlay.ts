@@ -135,7 +135,8 @@ async function sampleSavedOverlay(overlay: TraceOverlayRecord): Promise<{
 }
 
 /** Session tracing underlays, plus saved reference overlays loaded from the farm. */
-export function useTraceOverlay() {
+/** `correctionFor` gives the saved GPS correction for a newly loaded, georeferenced image. */
+export function useTraceOverlay(correctionFor?: (placement: TracePlacement) => GpsShift | null) {
   const [images, setImages] = useState<TraceImage[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [underlayMapId, setUnderlayMapId] = useState('');
@@ -154,6 +155,11 @@ export function useTraceOverlay() {
     }
     try {
       const sampled = await sampleImageFile(file);
+      const correction = sampled.placement ? correctionFor?.(sampled.placement) : null;
+      if (sampled.placement && correction) {
+        sampled.placement = shiftPlacement(sampled.placement, correction);
+        sampled.bounds = boundsFromPlacement(sampled.placement);
+      }
       urlsRef.current.push(sampled.url);
       const id = `img_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
       const next: TraceImage = {
@@ -199,9 +205,10 @@ export function useTraceOverlay() {
     );
   };
 
-  const shiftAllImages = (shift: GpsShift) => {
+  const shiftAllImages = (shift: GpsShift, onlyIds?: string[]) => {
     setImages((prev) =>
       prev.map((image) => {
+        if (onlyIds && !onlyIds.includes(image.id)) return image;
         const placement = image.placement ?? (image.bounds ? placementFromBounds(image.bounds) : null);
         if (!placement) return image;
         const next = shiftPlacement(placement, shift);

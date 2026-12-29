@@ -29,6 +29,7 @@ export function sanitizeZone(zone: PrescriptionZone): PrescriptionZone {
     groupId: zone.groupId ?? null,
     rate: zone.rate ?? null,
     value: zone.value ?? null,
+    unclipped: zone.unclipped,
   }) as PrescriptionZone;
 }
 
@@ -47,7 +48,13 @@ export function decodeZoneFromFirestore(raw: unknown): PrescriptionZone | null {
   if (typeof z.id !== 'string') return null;
   const geojson = parseZoneGeojson(z.geojson);
   if (!geojson) return null;
+  const unclipped = z.unclipped as PrescriptionZone['unclipped'];
+  const whole = unclipped ? parseZoneGeojson(unclipped.geojson) : null;
   return sanitizeZone({
+    unclipped:
+      whole && typeof unclipped?.clippedKey === 'string'
+        ? { geojson: whole, clippedKey: unclipped.clippedKey }
+        : undefined,
     id: z.id,
     label: typeof z.label === 'string' ? z.label : 'Zone',
     groupId: typeof z.groupId === 'string' ? z.groupId : null,
@@ -135,6 +142,13 @@ export function decodePrescriptionMapFromFirestore(
           : null,
     traceOverlay: parseTraceOverlay(data.traceOverlay),
     zones,
+    ...(Array.isArray(data.outsideZones) && data.outsideZones.length > 0
+      ? {
+          outsideZones: data.outsideZones
+            .map((z) => decodeZoneFromFirestore(z))
+            .filter((z): z is PrescriptionZone => z != null),
+        }
+      : {}),
     createdAt: typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString(),
     updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString(),
   };
@@ -162,6 +176,7 @@ export function sanitizePrescriptionMapForFirestore(map: PrescriptionMapDoc): Pr
           : null,
     traceOverlay: parseTraceOverlay(map.traceOverlay),
     zones: map.zones.map(sanitizeZone),
+    ...(map.outsideZones?.length ? { outsideZones: map.outsideZones.map(sanitizeZone) } : {}),
     createdAt: map.createdAt,
     updatedAt: map.updatedAt,
   };

@@ -1,4 +1,5 @@
 import { fromBlob } from 'geotiff';
+import { projectedBoundsToWgs84 } from '../../../src/lib/wgs84';
 
 const MAX_EDGE = 4096;
 
@@ -30,11 +31,14 @@ export function leafletBoundsFromGeoTiff(
     Math.abs(minY) <= 90 &&
     Math.abs(maxY) <= 90;
   const isWgs84 = geographic === 4326 || projected === 4326 || (!projected && looksLikeDegrees);
-  if (!isWgs84) return null;
-  return [
-    [minY, minX],
-    [maxY, maxX],
-  ];
+  if (isWgs84) {
+    return [
+      [minY, minX],
+      [maxY, maxX],
+    ];
+  }
+  if (projected) return projectedBoundsToWgs84(bbox, projected);
+  return null;
 }
 
 function toByte(value: number, max: number): number {

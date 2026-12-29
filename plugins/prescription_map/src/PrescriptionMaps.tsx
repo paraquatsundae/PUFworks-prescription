@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { Layers, Map as MapIcon } from 'lucide-react';
 import { blocksToLeafletBounds } from '../../../src/lib/farmBounds';
 import { useMapStore } from '../../../src/lib/mapStore';
-import { assignLegacyPaddocksToDefaultStation } from '../../../src/lib/rtkStationStore';
+import { assignLegacyPaddocksToDefaultStation, useRtkStationStore } from '../../../src/lib/rtkStationStore';
+import { stationShiftForPaddock } from '../../../src/lib/rtkStation';
+import { boundaryClipper } from './mapContentCorrection';
 import { LOCAL_PROJECT_ID } from '../../../src/lib/project';
 import { PrescriptionMapCanvas } from './PrescriptionMapCanvas';
 import { TraceOverlayControls } from './TraceOverlay';
@@ -21,6 +23,8 @@ import { SaveRxMapDialog } from './SaveRxMapDialog';
 import { usePrescriptionMapCommands } from './usePrescriptionMapCommands';
 import { usePrescriptionMaps } from './usePrescriptionMaps';
 import { usePrescriptionMapSession } from './usePrescriptionMapSession';
+import { deletePrescriptionMap } from './prescriptionMapFirestore';
+import { MAX_ZONES_PER_MAP, formatCount } from './zoneLimit';
 import { isHandDrawnMap } from './prescriptionMapLibrary';
 import { usePrescriptionZoneDraw } from './usePrescriptionZoneDraw';
 import { useTraceOverlay } from './useTraceOverlay';
@@ -33,7 +37,7 @@ export function PrescriptionMaps() {
   const farmId = LOCAL_PROJECT_ID;
   const canEdit = true;
   const { blocks, loadData } = useMapStore();
-  const { maps: storedMaps, loading } = usePrescriptionMaps(farmId);
+  const { maps: storedMaps, oversized, loading } = usePrescriptionMaps(farmId);
   const maps = useMemo(() => storedMaps.filter(isHandDrawnMap), [storedMaps]);
   const session = usePrescriptionMapSession(farmId, maps, blocks);
   const commands = usePrescriptionMapCommands(session, { farmId, canEdit, maps, blocks });
@@ -63,7 +67,13 @@ export function PrescriptionMaps() {
   const draw = usePrescriptionZoneDraw({
     onZoneGeometry: commands.applyDrawnGeometry,
   });
-  const trace = useTraceOverlay();
+  const trace = useTraceOverlay((placement) => {
+    const stations = useRtkStationStore.getState().stations;
+    const under = blocks.find(
+      (block) => block.rtkStationId && boundaryClipper(block.geojson)?.contains(placement.lon, placement.lat)
+    );
+    return stationShiftForPaddock(under ?? paddockBlock, stations);
+  });
   const [shapeEditId, setShapeEditId] = useState<string | null>(null);
   const [savingReference, setSavingReference] = useState(false);
   const traceZones = useMemo(() => {
@@ -274,6 +284,32 @@ export function PrescriptionMaps() {
         )}
       </div>
 
+      {oversized.map((map) => (
+        <div
+          key={map.id}
+          role="alert"
+          className="flex flex-wrap items-center gap-3 text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"
+        >
+          <p className="flex-1 min-w-[16rem]">
+            "{map.name}" was not opened. It has {formatCount(map.zoneCount)} shapes, and one layer can
+            hold up to {formatCount(MAX_ZONES_PER_MAP)}. Delete it and import the file again.
+          </p>
+          <button
+            type="button"
+            className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white text-red-700 font-medium"
+            onClick={() => {
+              if (!window.confirm(`Delete "${map.name}"?`)) return;
+              deletePrescriptionMap(farmId, map.id).catch((err) => {
+                console.error(err);
+                window.alert('Delete failed.');
+              });
+            }}
+          >
+            Delete layer
+          </button>
+        </div>
+      ))}
+
       <div className="grid lg:grid-cols-[minmax(0,1fr)_320px] gap-4">
         <div className="space-y-3 min-w-0">
           <div className="flex flex-wrap gap-3 items-end">
@@ -460,6 +496,7 @@ export function PrescriptionMaps() {
               onUpdateZone={commands.updateZone}
               onMergeSelected={commands.mergeSelectedZones}
               onApplyAreaBreaks={commands.applyAreaBreaks}
+              onDropSmallPatches={commands.dropSmallPatchesFromZones}
               onRemoveSelected={commands.removeSelectedZones}
               saveDisabled={!commands.canSaveRx}
               onSave={commands.openSaveDialog}

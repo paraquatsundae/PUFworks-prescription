@@ -83,3 +83,22 @@ export async function idbDelete(store: string, key: string): Promise<void> {
   tx.objectStore(store).delete(key);
   await txDone(tx);
 }
+
+/** Write to several stores in one transaction, so either every row lands or none does. */
+export async function idbPutAll(rows: Record<string, unknown[]>): Promise<void> {
+  const db = await openDb();
+  const stores = Object.keys(rows);
+  const tx = db.transaction(stores, 'readwrite');
+  const done = txDone(tx);
+  try {
+    for (const store of stores) {
+      const target = tx.objectStore(store);
+      for (const row of rows[store]) target.put(row);
+    }
+  } catch (err) {
+    tx.abort();
+    await done.catch(() => undefined);
+    throw err;
+  }
+  await done;
+}

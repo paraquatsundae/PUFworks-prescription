@@ -1,5 +1,7 @@
 import * as turf from '@turf/turf';
 import { asFeature } from '../../../src/lib/paddockExclusions';
+import { boundaryClipper } from './mapContentCorrection';
+import { dissolvePatches, partsToShape } from './mergePatches';
 import {
   clipGeometryToPaddock,
   combineZonePatches,
@@ -66,7 +68,9 @@ export function expandGeometryToMinArea(
   paddockGeo: unknown
 ): GeoJSON.Polygon | GeoJSON.MultiPolygon | null {
   if (!(minAreaM2 > 0)) return geom;
-  const expanded = polygonParts(geom).flatMap((part) => {
+  const all = polygonParts(geom);
+  const clipper = paddockGeo && all.length > 80 ? boundaryClipper(paddockGeo) : null;
+  const expanded = all.flatMap((part) => {
     let next: GeoJSON.Polygon | GeoJSON.MultiPolygon = part;
     for (let step = 0; step < 6; step += 1) {
       const area = areaM2(next);
@@ -77,10 +81,14 @@ export function expandGeometryToMinArea(
       if (!buffered) break;
       next = buffered;
     }
-    const clipped = paddockGeo ? clipGeometryToPaddock(next, paddockGeo, 0) : next;
+    const clipped = clipper
+      ? clipper.clip(next)
+      : paddockGeo
+        ? clipGeometryToPaddock(next, paddockGeo, 0)
+        : next;
     return clipped ? polygonParts(clipped) : [];
   });
-  return dissolveParts(expanded);
+  return clipper ? partsToShape(dissolvePatches(expanded)) : dissolveParts(expanded);
 }
 
 function dissolveParts(

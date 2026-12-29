@@ -112,6 +112,23 @@ export function shiftDistanceM(shift: GpsShift): number {
   return Math.hypot(shift.eastM, shift.northM);
 }
 
+/** Largest correction accepted. Anything further is treated as a mistyped reading. */
+export const MAX_SHIFT_M = 100;
+
+export function shiftTooLarge(shift: GpsShift): boolean {
+  return !(shiftDistanceM(shift) <= MAX_SHIFT_M);
+}
+
+export function shiftTooLargeMessage(shift: GpsShift): string {
+  const distance = shiftDistanceM(shift);
+  const shown = distance >= 1000 ? `${(distance / 1000).toFixed(1)} km` : `${Math.round(distance)} m`;
+  return `That would move the map ${shown}. The limit is ${MAX_SHIFT_M} m. Check the latitude and longitude, including the minus sign or S on the latitude.`;
+}
+
+export function invertShift(shift: GpsShift): GpsShift {
+  return { eastM: -shift.eastM, northM: -shift.northM };
+}
+
 export function shiftPoint(point: GpsPoint, shift: GpsShift): GpsPoint {
   if (shiftIsZero(shift)) return point;
   const [lon, lat] = offsetMetresToLatLon(point.lat, point.lon, shift.eastM, shift.northM);

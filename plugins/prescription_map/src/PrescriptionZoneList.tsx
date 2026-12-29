@@ -21,6 +21,7 @@ type Props = {
   onUpdateZone: (id: string, patch: Partial<PrescriptionZone>) => void;
   onMergeSelected: () => void;
   onApplyAreaBreaks: (breaks: number[]) => void;
+  onDropSmallPatches: (minAreaM2: number) => void;
   onRemoveSelected: () => void;
   saveDisabled: boolean;
   onSave: () => void;
@@ -41,6 +42,7 @@ export function PrescriptionZoneList({
   onUpdateZone,
   onMergeSelected,
   onApplyAreaBreaks,
+  onDropSmallPatches,
   onRemoveSelected,
   saveDisabled,
   onSave,
@@ -138,12 +140,13 @@ export function PrescriptionZoneList({
         disabled={!canEdit}
         onChange={onUpdateDraftFields}
       />
-      {canEdit && selectableIds.length >= 2 && (
+      {canEdit && selectableIds.length >= 1 && (
         <AreaZoneControls
           zones={draft.zones}
           selectedIds={selectedZoneIds}
           disabled={false}
           onApply={onApplyAreaBreaks}
+          onDropSmaller={onDropSmallPatches}
         />
       )}
       {denseOutlines ? (
@@ -197,7 +200,13 @@ export function PrescriptionZoneList({
                 }}
               />
             )}
-            <span className="text-xs text-slate-500 truncate">{z.isPaddockBase ? 'Paddock' : ''}</span>
+            <span className="text-xs text-slate-500 truncate">
+              {z.isPaddockBase
+                ? 'Paddock'
+                : z.geojson.type === 'MultiPolygon' && z.geojson.coordinates.length > 1
+                  ? `${z.geojson.coordinates.length.toLocaleString('en-AU')} patches`
+                  : ''}
+            </span>
           </li>
         ))}
       </ul>
